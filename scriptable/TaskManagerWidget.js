@@ -27,21 +27,81 @@ const DEFAULT_CONFIG = {
 
 const KEYCHAIN_TOKEN_KEY = "gt_task_manager_github_token";
 const KEYCHAIN_GIST_KEY = "gt_task_manager_gist_id";
+const CONFIG_FILENAME = "gt_task_manager_config.json";
 
 // ============================================================================
 // Credentials & Gist API
 // ============================================================================
 
+function readConfigFile() {
+  const managers = [];
+  try { managers.push(FileManager.iCloud()); } catch (_) {}
+  try { managers.push(FileManager.local()); } catch (_) {}
+
+  for (const fm of managers) {
+    try {
+      const path = fm.joinPath(fm.documentsDirectory(), CONFIG_FILENAME);
+      if (fm.fileExists(path)) {
+        const raw = fm.readString(path);
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            token: String(parsed.githubToken || parsed.token || "").trim(),
+            gistId: String(parsed.gistId || "").trim()
+          };
+        }
+      }
+    } catch (_) {}
+  }
+  return { token: "", gistId: "" };
+}
+
+function saveStoredConfig(newToken, newGistId) {
+  const token = String(newToken || "").trim();
+  const gistId = String(newGistId || "").trim();
+
+  if (token) {
+    try { Keychain.set(KEYCHAIN_TOKEN_KEY, token); } catch (_) {}
+  }
+  if (gistId) {
+    try { Keychain.set(KEYCHAIN_GIST_KEY, gistId); } catch (_) {}
+  }
+
+  const existing = readConfigFile();
+  const merged = {
+    githubToken: token || existing.token || "",
+    gistId: gistId || existing.gistId || ""
+  };
+
+  const managers = [];
+  try { managers.push(FileManager.iCloud()); } catch (_) {}
+  try { managers.push(FileManager.local()); } catch (_) {}
+  for (const fm of managers) {
+    try {
+      const path = fm.joinPath(fm.documentsDirectory(), CONFIG_FILENAME);
+      fm.writeString(path, JSON.stringify(merged, null, 2));
+    } catch (_) {}
+  }
+}
+
 function getStoredConfig() {
   let token = String(DEFAULT_CONFIG.githubToken || "").trim();
   let gistId = String(args.widgetParameter || DEFAULT_CONFIG.gistId || "").trim();
 
-  if (!token && Keychain.contains(KEYCHAIN_TOKEN_KEY)) {
-    token = String(Keychain.get(KEYCHAIN_TOKEN_KEY) || "").trim();
-  }
-  if (!gistId && Keychain.contains(KEYCHAIN_GIST_KEY)) {
-    gistId = String(Keychain.get(KEYCHAIN_GIST_KEY) || "").trim();
-  }
+  const fileCfg = readConfigFile();
+  if (!token && fileCfg.token) token = fileCfg.token;
+  if (!gistId && fileCfg.gistId) gistId = fileCfg.gistId;
+
+  try {
+    if (!token && Keychain.contains(KEYCHAIN_TOKEN_KEY)) {
+      token = String(Keychain.get(KEYCHAIN_TOKEN_KEY) || "").trim();
+    }
+  } catch (_) {}
+  try {
+    if (!gistId && Keychain.contains(KEYCHAIN_GIST_KEY)) {
+      gistId = String(Keychain.get(KEYCHAIN_GIST_KEY) || "").trim();
+    }
+  } catch (_) {}
 
   return {
     token,
@@ -56,21 +116,62 @@ async function promptForCredentials(force = false) {
 
   const alert = new Alert();
   alert.title = "Task Manager Gist Sync";
-  alert.message = "Enter your GitHub Personal Access Token (gist scope) and Secret Gist ID. Stored securely in iOS Keychain.";
+  alert.message =
+    "Enter GitHub Token & Secret Gist ID, OR copy secrets JSON and tap 'Paste Config from Clipboard'.\n" +
+    "(Tip: you can also paste them directly into DEFAULT_CONFIG at lines 20-21.)";
   alert.addTextField("GitHub Token (ghp_... / gho_... / github_pat_...)", current.token);
   alert.addTextField("Secret Gist ID", current.gistId);
   alert.addAction("Save");
+  alert.addAction("Paste Config from Clipboard");
   alert.addCancelAction("Cancel");
 
   const idx = await alert.presentAlert();
   if (idx === -1) return current;
 
-  const newToken = String(alert.textFieldValue(0) || "").trim();
-  const newGistId = String(alert.textFieldValue(1) || "").trim();
-  if (newToken) Keychain.set(KEYCHAIN_TOKEN_KEY, newToken);
-  if (newGistId) Keychain.set(KEYCHAIN_GIST_KEY, newGistId);
+  if (idx === 1) {
+    const clip = String(Pasteboard.paste() || "").trim();
+    try {
+      const parsed = JSON.parse(clip);
+      const t = String(parsed.githubToken || parsed.token || "").trim();
+      const g = String(parsed.gistId || "").trim();
+      if (t || g) {
+        saveStoredConfig(t, g);
+      } else {
+        const err = new Alert();
+        err.title = "Clipboard Missing Fields";
+        err.message = "Copied JSON must contain githubToken (or token) and gistId.";
+        err.addAction("OK");
+        await err.presentAlert();
+      }
+    } catch (_) {
+      const err = new Alert();
+      err.title = "Invalid Clipboard JSON";
+      err.message = "Copy the JSON contents of secrets.local.json (or use 'Copy Config JSON' in the web app's Gist Sync modal), then try again.";
+      err.addAction("OK");
+      await err.presentAlert();
+    }
+    return getStoredConfig();
+  }
 
-  return getStoredConfig();
+  const rawToken = alert.textFieldValue(0);
+  const rawGist = alert.textFieldValue(1);
+  const newToken = String(rawToken || "").trim();
+  const newGistId = String(rawGist || "").trim();
+  saveStoredConfig(newToken, newGistId);
+
+  const saved = getStoredConfig();
+  if (!saved.token || !saved.gistId) {
+    const warn = new Alert();
+    warn.title = "Could Not Save Both Values";
+    warn.message =
+      `Token: ${saved.token ? "saved" : "missing"}\n` +
+      `Gist ID: ${saved.gistId ? "saved" : "missing"}\n\n` +
+      "If iOS cleared the dialog text box, either use 'Paste Config from Clipboard' or paste githubToken & gistId directly into DEFAULT_CONFIG (lines 20-21) of the script.";
+    warn.addAction("OK");
+    await warn.presentAlert();
+  }
+
+  return saved;
 }
 
 async function fetchPlannerData(token, gistId) {
@@ -737,8 +838,11 @@ async function main() {
   }
 
   if (!token || !gistId) {
-    const errW = buildErrorWidget("Configure GitHub PAT & Gist ID inside Scriptable.", webAppUrl);
+    const errW = buildErrorWidget("Configure GitHub Token & Gist ID inside Scriptable.", webAppUrl);
     Script.setWidget(errW);
+    if (!config.runsInWidget) {
+      await errW.presentMedium();
+    }
     Script.complete();
     return;
   }
