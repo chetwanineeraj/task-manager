@@ -33,14 +33,14 @@ const KEYCHAIN_GIST_KEY = "gt_task_manager_gist_id";
 // ============================================================================
 
 function getStoredConfig() {
-  let token = DEFAULT_CONFIG.githubToken.trim();
-  let gistId = (args.widgetParameter || DEFAULT_CONFIG.gistId || "").trim();
+  let token = String(DEFAULT_CONFIG.githubToken || "").trim();
+  let gistId = String(args.widgetParameter || DEFAULT_CONFIG.gistId || "").trim();
 
   if (!token && Keychain.contains(KEYCHAIN_TOKEN_KEY)) {
-    token = Keychain.get(KEYCHAIN_TOKEN_KEY).trim();
+    token = String(Keychain.get(KEYCHAIN_TOKEN_KEY) || "").trim();
   }
   if (!gistId && Keychain.contains(KEYCHAIN_GIST_KEY)) {
-    gistId = Keychain.get(KEYCHAIN_GIST_KEY).trim();
+    gistId = String(Keychain.get(KEYCHAIN_GIST_KEY) || "").trim();
   }
 
   return {
@@ -57,7 +57,7 @@ async function promptForCredentials(force = false) {
   const alert = new Alert();
   alert.title = "Task Manager Gist Sync";
   alert.message = "Enter your GitHub Personal Access Token (gist scope) and Secret Gist ID. Stored securely in iOS Keychain.";
-  alert.addTextField("GitHub PAT (ghp_... / github_pat_...)", current.token);
+  alert.addTextField("GitHub Token (ghp_... / gho_... / github_pat_...)", current.token);
   alert.addTextField("Secret Gist ID", current.gistId);
   alert.addAction("Save");
   alert.addCancelAction("Cancel");
@@ -65,8 +65,8 @@ async function promptForCredentials(force = false) {
   const idx = await alert.presentAlert();
   if (idx === -1) return current;
 
-  const newToken = alert.textFieldValue(0).trim();
-  const newGistId = alert.textFieldValue(1).trim();
+  const newToken = String(alert.textFieldValue(0) || "").trim();
+  const newGistId = String(alert.textFieldValue(1) || "").trim();
   if (newToken) Keychain.set(KEYCHAIN_TOKEN_KEY, newToken);
   if (newGistId) Keychain.set(KEYCHAIN_GIST_KEY, newGistId);
 
@@ -253,7 +253,7 @@ function deriveSummary(payload) {
 
   const goalNameFor = goalId => {
     const g = goals.find(item => item.id === goalId);
-    return g ? g.name.split("—")[0].trim() : "";
+    return g && g.name ? String(g.name).split("—")[0].trim() : "";
   };
 
   return {
