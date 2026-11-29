@@ -259,7 +259,26 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const hasMountedSyncRef = useRef(false);
   const isApplyingRemoteRef = useRef(false);
+  const isPushingRef = useRef(false);
+  const gistConfigRef = useRef<GistSyncConfig>(gistConfig);
+  gistConfigRef.current = gistConfig;
   const lastSyncedUpdatedAtRef = useRef<string>(gistConfig.lastSyncedAt || '');
+  const lastSyncedContentHashRef = useRef<string>('');
+
+  const serializeSyncContent = (data: {
+    goals: Goal[];
+    tasks: Task[];
+    routines: Routine[];
+    dayEvents: DayEvent[];
+    dayClassifications: Record<string, DayType>;
+  }) =>
+    JSON.stringify({
+      goals: data.goals,
+      tasks: data.tasks,
+      routines: data.routines,
+      dayEvents: data.dayEvents,
+      dayClassifications: data.dayClassifications
+    });
 
   useEffect(() => {
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_gist_config`, JSON.stringify(gistConfig));
@@ -305,8 +324,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const syncPullFromGist = useCallback(
     async (override?: GistSyncConfig, force: boolean = false) => {
-      const cfg = override || gistConfig;
+      const cfg = override || gistConfigRef.current;
       if (!cfg.token.trim() || !cfg.gistId.trim()) return;
+      if (isPushingRef.current && !force) return;
 
       setGistSyncStatus('syncing');
       setGistSyncError(null);
@@ -314,36 +334,73 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const remote = await fetchGistState(cfg.token, cfg.gistId);
         const remoteTime = remote.updatedAt || '';
         const shouldApply = force || !lastSyncedUpdatedAtRef.current || remoteTime > lastSyncedUpdatedAtRef.current;
+        const syncedAt = remoteTime || new Date().toISOString();
 
         if (shouldApply) {
+          const nextGoals = remote.goals || [];
+          const nextTasks = remote.tasks || [];
+          const nextRoutines = remote.routines || [];
+          const nextDayEvents = remote.dayEvents || [];
+          const nextClassifications = remote.dayClassifications || {};
+
+          lastSyncedContentHashRef.current = serializeSyncContent({
+            goals: nextGoals,
+            tasks: nextTasks,
+            routines: nextRoutines,
+            dayEvents: nextDayEvents,
+            dayClassifications: nextClassifications
+          });
+          lastSyncedUpdatedAtRef.current = syncedAt;
           isApplyingRemoteRef.current = true;
-          setGoals(remote.goals || []);
-          setTasks(remote.tasks || []);
-          setRoutines(remote.routines || []);
-          setDayEvents(remote.dayEvents || []);
-          setDayClassifications(remote.dayClassifications || {});
-          lastSyncedUpdatedAtRef.current = remoteTime || new Date().toISOString();
+          setGoals(nextGoals);
+          setTasks(nextTasks);
+          setRoutines(nextRoutines);
+          setDayEvents(nextDayEvents);
+          setDayClassifications(nextClassifications);
           window.setTimeout(() => {
             isApplyingRemoteRef.current = false;
           }, 50);
         }
 
-        const syncedAt = remoteTime || new Date().toISOString();
-        setGistConfig(prev => ({ ...prev, lastSyncedAt: syncedAt }));
+        setGistConfig(prev => {
+          const sameCreds =
+            !override ||
+            (prev.token === cfg.token && prev.gistId === cfg.gistId && prev.autoSync === cfg.autoSync);
+          if (sameCreds && prev.lastSyncedAt === syncedAt) return prev;
+          return {
+            ...prev,
+            ...(override ? { token: cfg.token, gistId: cfg.gistId, autoSync: cfg.autoSync } : {}),
+            lastSyncedAt: syncedAt
+          };
+        });
         setGistSyncStatus('synced');
       } catch (err: any) {
         setGistSyncStatus('error');
         setGistSyncError(err?.message || 'Failed to pull from Secret Gist');
+        if (override) throw err;
       }
     },
-    [gistConfig]
+    []
   );
 
   const syncPushToGist = useCallback(
     async (override?: GistSyncConfig) => {
-      const cfg = override || gistConfig;
+      const cfg = override || gistConfigRef.current;
       if (!cfg.token.trim() || !cfg.gistId.trim()) return;
+      if (isPushingRef.current) return;
 
+      const contentHash = serializeSyncContent({
+        goals,
+        tasks,
+        routines,
+        dayEvents,
+        dayClassifications
+      });
+      if (!override && contentHash === lastSyncedContentHashRef.current) {
+        return;
+      }
+
+      isPushingRef.current = true;
       setGistSyncStatus('syncing');
       setGistSyncError(null);
       try {
@@ -351,14 +408,22 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const payload = buildSyncPayload(nowIso);
         await pushGistState(cfg.token, cfg.gistId, payload);
         lastSyncedUpdatedAtRef.current = nowIso;
-        setGistConfig(prev => ({ ...prev, lastSyncedAt: nowIso }));
+        lastSyncedContentHashRef.current = contentHash;
+        setGistConfig(prev => ({
+          ...prev,
+          ...(override ? { token: cfg.token, gistId: cfg.gistId, autoSync: cfg.autoSync } : {}),
+          lastSyncedAt: nowIso
+        }));
         setGistSyncStatus('synced');
       } catch (err: any) {
         setGistSyncStatus('error');
         setGistSyncError(err?.message || 'Failed to push to Secret Gist');
+        if (override) throw err;
+      } finally {
+        isPushingRef.current = false;
       }
     },
-    [gistConfig, buildSyncPayload]
+    [goals, tasks, routines, dayEvents, dayClassifications, buildSyncPayload]
   );
 
   const createAndBindSecretGist = useCallback(
@@ -373,6 +438,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const payload = buildSyncPayload(nowIso);
         const { gistId } = await createSecretGist(cleanToken, payload);
         lastSyncedUpdatedAtRef.current = nowIso;
+        lastSyncedContentHashRef.current = serializeSyncContent(payload);
         setGistConfig({
           token: cleanToken,
           gistId,
@@ -397,26 +463,36 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     if (isApplyingRemoteRef.current) return;
-    if (!gistConfig.autoSync || !gistConfig.token.trim() || !gistConfig.gistId.trim()) return;
+    const cfg = gistConfigRef.current;
+    if (!cfg.autoSync || !cfg.token.trim() || !cfg.gistId.trim()) return;
+
+    const currentHash = serializeSyncContent({
+      goals,
+      tasks,
+      routines,
+      dayEvents,
+      dayClassifications
+    });
+    if (currentHash === lastSyncedContentHashRef.current) return;
 
     const timer = window.setTimeout(() => {
       syncPushToGist();
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [goals, tasks, routines, dayEvents, dayClassifications, gistConfig.autoSync, gistConfig.token, gistConfig.gistId, syncPushToGist]);
+  }, [goals, tasks, routines, dayEvents, dayClassifications, syncPushToGist]);
 
   // Auto-pull remote changes (e.g. pushed from iOS Scriptable) on load, focus, and every 30s
   useEffect(() => {
     if (!gistConfig.autoSync || !gistConfig.token.trim() || !gistConfig.gistId.trim()) return;
 
-    syncPullFromGist(gistConfig, false);
+    syncPullFromGist(undefined, false);
     const intervalId = window.setInterval(() => {
-      syncPullFromGist(gistConfig, false);
+      syncPullFromGist(undefined, false);
     }, 30000);
 
     const handleFocus = () => {
-      syncPullFromGist(gistConfig, false);
+      syncPullFromGist(undefined, false);
     };
     window.addEventListener('focus', handleFocus);
 
@@ -424,7 +500,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       window.clearInterval(intervalId);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [gistConfig.autoSync, gistConfig.token, gistConfig.gistId]);
+  }, [gistConfig.autoSync, gistConfig.token, gistConfig.gistId, syncPullFromGist]);
 
   // Sync Dropdown with Tab
   useEffect(() => {

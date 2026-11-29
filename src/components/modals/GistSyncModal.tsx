@@ -48,13 +48,15 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
 
   if (!isOpen) return null;
 
+  const buildDraftConfig = () => ({
+    ...gistConfig,
+    token: token.trim(),
+    gistId: gistId.trim(),
+    autoSync
+  });
+
   const handleSaveConfig = () => {
-    const next = {
-      ...gistConfig,
-      token: token.trim(),
-      gistId: gistId.trim(),
-      autoSync
-    };
+    const next = buildDraftConfig();
     setGistConfig(next);
     return next;
   };
@@ -74,15 +76,23 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
   };
 
   const handlePull = async () => {
-    const next = handleSaveConfig();
-    await syncPullFromGist(next, true);
-    setLocalMsg('Pulled latest planner data from Secret Gist.');
+    const next = buildDraftConfig();
+    try {
+      await syncPullFromGist(next, true);
+      setLocalMsg('Pulled latest planner data from Secret Gist.');
+    } catch (err: any) {
+      setLocalMsg(err?.message || 'Failed to pull from Secret Gist.');
+    }
   };
 
   const handlePush = async () => {
-    const next = handleSaveConfig();
-    await syncPushToGist(next);
-    setLocalMsg('Pushed current planner data to Secret Gist.');
+    const next = buildDraftConfig();
+    try {
+      await syncPushToGist(next);
+      setLocalMsg('Pushed current planner data to Secret Gist.');
+    } catch (err: any) {
+      setLocalMsg(err?.message || 'Failed to push to Secret Gist.');
+    }
   };
 
   const secretsPayload = JSON.stringify(
