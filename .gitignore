@@ -13,3 +13,4 @@ secrets.local.json
 .env.local
 .env.*.local
 *.local.json
+*.local.js
