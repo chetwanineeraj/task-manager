@@ -19,6 +19,7 @@ import { RolloverResultModal } from './components/modals/RolloverResultModal';
 import { TaskCompleteModal } from './components/modals/TaskCompleteModal';
 import { EditTaskModal } from './components/modals/EditTaskModal';
 import { GistSyncModal } from './components/modals/GistSyncModal';
+import { BackupRestoreModal } from './components/modals/BackupRestoreModal';
 import { Goal, Task } from './types';
 
 const MainLayout: React.FC = () => {
@@ -53,6 +54,7 @@ const MainLayout: React.FC = () => {
   const [taskToComplete, setTaskToComplete] = useState<Task | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isGistSyncOpen, setIsGistSyncOpen] = useState(false);
+  const [isBackupRestoreOpen, setIsBackupRestoreOpen] = useState(false);
 
   const handleOpenMasterRepos = (tab: MasterRepoTab) => {
     setMasterReposDefaultTab(tab);
@@ -72,6 +74,7 @@ const MainLayout: React.FC = () => {
         onOpenAddRoutine={() => setIsAddRoutineOpen(true)}
         onOpenAddEvent={() => handleOpenAddEvent()}
         onOpenGistSync={() => setIsGistSyncOpen(true)}
+        onOpenBackupRestore={() => setIsBackupRestoreOpen(true)}
       />
 
       {/* Main View Area */}
@@ -188,6 +191,11 @@ const MainLayout: React.FC = () => {
       <GistSyncModal
         isOpen={isGistSyncOpen}
         onClose={() => setIsGistSyncOpen(false)}
+      />
+
+      <BackupRestoreModal
+        isOpen={isBackupRestoreOpen}
+        onClose={() => setIsBackupRestoreOpen(false)}
       />
 
       <RolloverResultModal />

@@ -7,6 +7,11 @@ import {
   SyncedPlannerPayload
 } from '../utils/gistSync';
 import {
+  parseBackupPayload,
+  PlannerBackupPayload,
+  saveLocalSnapshot
+} from '../utils/backupUtils';
+import {
   Goal,
   Task,
   TaskStatus,
@@ -126,6 +131,13 @@ interface PlannerContextType {
   syncPullFromGist: (override?: GistSyncConfig, force?: boolean) => Promise<void>;
   syncPushToGist: (override?: GistSyncConfig) => Promise<void>;
   createAndBindSecretGist: (token: string) => Promise<string>;
+
+  // Backup & Restore (Local Storage & Google Drive)
+  buildBackupPayload: (createdAt?: string) => PlannerBackupPayload;
+  restoreBackupPayload: (
+    input: unknown,
+    options?: { autoSavePreRestore?: boolean }
+  ) => PlannerBackupPayload;
 
   // Reset helper
   resetToSampleData: () => void;
@@ -1422,6 +1434,48 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const clearRolloverResult = () => setLastRolloverResult(null);
 
+  const buildBackupPayload = useCallback(
+    (createdAt: string = new Date().toISOString()): PlannerBackupPayload => ({
+      version: 1,
+      app: 'goal-driven-task-manager',
+      createdAt,
+      goals,
+      tasks,
+      routines,
+      dayEvents,
+      dayClassifications,
+      externalEvents
+    }),
+    [goals, tasks, routines, dayEvents, dayClassifications, externalEvents]
+  );
+
+  const restoreBackupPayload = useCallback(
+    (
+      input: unknown,
+      options?: { autoSavePreRestore?: boolean }
+    ): PlannerBackupPayload => {
+      const parsed = parseBackupPayload(input);
+      if (options?.autoSavePreRestore !== false) {
+        try {
+          saveLocalSnapshot('Auto-backup before restore', buildBackupPayload());
+        } catch {
+          // Do not block restore if localStorage snapshot storage is full
+        }
+      }
+
+      setGoals(parsed.goals);
+      setTasks(parsed.tasks);
+      setRoutines(parsed.routines);
+      setDayEvents(parsed.dayEvents);
+      setDayClassifications(parsed.dayClassifications);
+      if (parsed.externalEvents) {
+        setExternalEvents(parsed.externalEvents);
+      }
+      return parsed;
+    },
+    [buildBackupPayload]
+  );
+
   const resetToSampleData = () => {
     localStorage.clear();
     setGoals(INITIAL_GOALS);
@@ -1562,6 +1616,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         syncPullFromGist,
         syncPushToGist,
         createAndBindSecretGist,
+        buildBackupPayload,
+        restoreBackupPayload,
         resetToSampleData
       }}
     >

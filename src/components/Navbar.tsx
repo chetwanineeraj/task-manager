@@ -12,7 +12,8 @@ import {
   RefreshCw,
   Moon,
   RotateCcw,
-  Cloud
+  Cloud,
+  Database
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -21,6 +22,7 @@ interface NavbarProps {
   onOpenAddRoutine: () => void;
   onOpenAddEvent: () => void;
   onOpenGistSync: () => void;
+  onOpenBackupRestore: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -28,7 +30,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAddGoal,
   onOpenAddRoutine,
   onOpenAddEvent,
-  onOpenGistSync
+  onOpenGistSync,
+  onOpenBackupRestore
 }) => {
   const {
     activeTab,
@@ -110,6 +113,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                 ? 'Gist Sync ON'
                 : 'Gist Sync'}
             </span>
+          </button>
+
+          {/* Local Storage & Google Drive Backup / Restore */}
+          <button
+            onClick={onOpenBackupRestore}
+            title="Backup & Restore data on Browser LocalStorage, JSON File, or Google Drive"
+            className="flex items-center space-x-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-md border bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-700 transition-colors"
+          >
+            <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span className="hidden sm:inline">Backup</span>
           </button>
 
           {/* 2-Way Calendar Sync Status Button */}
