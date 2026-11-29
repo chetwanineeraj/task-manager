@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# macOS & editor files
+.DS_Store
+*.swp
+
+# Local secrets & environment files (never commit!)
+secrets.local.json
+.env.local
+.env.*.local
+*.local.json

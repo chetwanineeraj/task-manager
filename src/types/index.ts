@@ -1,0 +1,133 @@
+export type DayType = 'workday' | 'holiday' | 'partial';
+
+export type DayTypeFilter = 'workday' | 'holiday' | 'both';
+
+export type GoalType = 'regular' | 'routine';
+
+export type GoalMetricType = 'unit_ratio' | 'dual_effort_tasks' | 'cadence_percentage';
+
+export interface Goal {
+  id: string;
+  name: string;
+  type: GoalType;
+  metricType: GoalMetricType;
+  targetUnits?: number;
+  currentUnits?: number;
+  unitLabel?: string;
+  targetHours?: number;
+  loggedHours?: number;
+  targetTasks?: number;
+  completedTasksCount?: number;
+  cadencePerWeek?: number;
+  currentWeeklyCount?: number;
+  completionPercentage: number;
+  color?: string;
+  isArchived?: boolean;
+  countInventoryInBudget?: boolean;
+  inventoryBudgetMonth?: string; // YYYY-MM
+}
+
+export type TaskItemType = 'regular' | 'routine' | 'reminder';
+
+export type TaskStatus = 'inventory' | 'pending' | 'in_progress' | 'completed' | 'skipped' | 'archived';
+
+export interface ReminderConfig {
+  enabled: boolean;
+  frequency: 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
+  durationMinutes: number;
+}
+
+export interface EffectiveRange {
+  effectiveFrom?: string; // YYYY-MM-DD (inclusive)
+  effectiveUntil?: string; // YYYY-MM-DD (inclusive)
+  isPastSnapshot?: boolean;
+}
+
+export type TaskRecurrence = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface TaskCompletionLog {
+  date: string; // YYYY-MM-DD
+  loggedMinutes: number;
+  completedAt: string;
+}
+
+export interface Task extends EffectiveRange {
+  id: string;
+  itemType: TaskItemType;
+  title: string;
+  description: string;
+  goalId?: string;
+  routineId?: string;
+  estimatedDuration: number; // in minutes. 0 disables rollover
+  sdt?: string; // Start Date Time: YYYY-MM-DD HH:mm (optional, defaults to scheduled date)
+  edt?: string; // End Date Time: YYYY-MM-DD HH:mm (optional)
+  taskQuantity: number;
+  repeat?: TaskRecurrence;
+  reminder: ReminderConfig;
+  pushToCalendar: boolean;
+  dayTypeTag: DayTypeFilter;
+  status: TaskStatus;
+  loggedTimeMinutes: number;
+  order: number;
+  completedAt?: string;
+  skippedAt?: string;
+  completedDates?: string[];
+  skippedDates?: string[];
+  completionLogs?: TaskCompletionLog[];
+  externalEventId?: string;
+  lastUpdated?: string;
+}
+
+export interface Routine extends EffectiveRange {
+  id: string;
+  name: string;
+  frequency: string; // e.g. "Daily", "Weekly", "Monthly", "Yearly", "6/week"
+  startDate?: string; // YYYY-MM-DD (first active date; prevents backfilling past dates)
+  time?: string; // Scheduled Time (HH:mm), e.g. "07:00", "19:00"
+  defaultDuration: number; // in minutes
+  dayTypeTag: DayTypeFilter;
+  dailyCountTracking: number;
+  goalId?: string;
+  completedDates?: string[];
+  completionLogs?: TaskCompletionLog[];
+}
+
+export type EventRecurrence = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface DayEvent extends EffectiveRange {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
+  duration: number; // in minutes
+  dayTypeLabel: DayType;
+  repeat?: EventRecurrence; // Daily, Weekly, Monthly, Yearly, None
+  twoWaySyncToken?: string;
+  isExternal?: boolean;
+}
+
+export interface ExternalCalendarEvent {
+  id: string;
+  title: string;
+  start: string; // ISO
+  end: string; // ISO
+  description?: string;
+  syncedWithTaskId?: string;
+  source: 'google_calendar';
+  updatedAt: string;
+}
+
+export interface SyncLogEntry {
+  id: string;
+  timestamp: string;
+  direction: 'outbound' | 'inbound';
+  entityType: 'task' | 'calendar_event';
+  title: string;
+  action: 'create' | 'update' | 'delete' | 'rollover';
+  status: 'synced' | 'conflict_resolved';
+  details: string;
+}
+
+export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal';

@@ -1,0 +1,810 @@
+// Variables used by Scriptable.
+// These must be at the very top of the file. Do not edit.
+// icon-color: blue; icon-glyph: tasks;
+
+/**
+ * Goal-Driven Task Manager — iOS Home Screen & Lock Screen Widget (Scriptable)
+ *
+ * Syncs with your private GitHub Secret Gist (`planner-data.json`) shared with
+ * the GitHub Pages web app (works even when your Mac is off).
+ * Also includes your Mac's Tailscale IP (100.82.70.38) as fallback Web App URL.
+ *
+ * Setup:
+ * 1. In the Task Manager web app, click "Gist Sync" -> enter your GitHub PAT (`gist` scope)
+ *    and create/connect your Secret Gist.
+ * 2. Paste your token & Gist ID below (or just run this script once in Scriptable
+ *    and enter them at the secure Keychain prompt).
+ */
+
+const DEFAULT_CONFIG = {
+  githubToken: "", // Optional: paste GitHub PAT here, or leave blank to use iOS Keychain prompt
+  gistId: "",      // Optional: paste Secret Gist ID here, or leave blank to use iOS Keychain prompt
+  gistFilename: "planner-data.json",
+  githubPagesUrl: "https://chetwanineeraj.github.io/task-manager/",
+  tailscaleIp: "100.82.70.38",
+  tailscalePort: 3000
+};
+
+const KEYCHAIN_TOKEN_KEY = "gt_task_manager_github_token";
+const KEYCHAIN_GIST_KEY = "gt_task_manager_gist_id";
+
+// ============================================================================
+// Credentials & Gist API
+// ============================================================================
+
+function getStoredConfig() {
+  let token = DEFAULT_CONFIG.githubToken.trim();
+  let gistId = (args.widgetParameter || DEFAULT_CONFIG.gistId || "").trim();
+
+  if (!token && Keychain.contains(KEYCHAIN_TOKEN_KEY)) {
+    token = Keychain.get(KEYCHAIN_TOKEN_KEY).trim();
+  }
+  if (!gistId && Keychain.contains(KEYCHAIN_GIST_KEY)) {
+    gistId = Keychain.get(KEYCHAIN_GIST_KEY).trim();
+  }
+
+  return {
+    token,
+    gistId,
+    webAppUrl: DEFAULT_CONFIG.githubPagesUrl || `http://${DEFAULT_CONFIG.tailscaleIp}:${DEFAULT_CONFIG.tailscalePort}`
+  };
+}
+
+async function promptForCredentials(force = false) {
+  const current = getStoredConfig();
+  if (!force && current.token && current.gistId) return current;
+
+  const alert = new Alert();
+  alert.title = "Task Manager Gist Sync";
+  alert.message = "Enter your GitHub Personal Access Token (gist scope) and Secret Gist ID. Stored securely in iOS Keychain.";
+  alert.addTextField("GitHub PAT (ghp_... / github_pat_...)", current.token);
+  alert.addTextField("Secret Gist ID", current.gistId);
+  alert.addAction("Save");
+  alert.addCancelAction("Cancel");
+
+  const idx = await alert.presentAlert();
+  if (idx === -1) return current;
+
+  const newToken = alert.textFieldValue(0).trim();
+  const newGistId = alert.textFieldValue(1).trim();
+  if (newToken) Keychain.set(KEYCHAIN_TOKEN_KEY, newToken);
+  if (newGistId) Keychain.set(KEYCHAIN_GIST_KEY, newGistId);
+
+  return getStoredConfig();
+}
+
+async function fetchPlannerData(token, gistId) {
+  const req = new Request(`https://api.github.com/gists/${gistId}`);
+  req.method = "GET";
+  req.headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json"
+  };
+  const data = await req.loadJSON();
+  if (!data || !data.files || !data.files[DEFAULT_CONFIG.gistFilename]) {
+    const msg = data && data.message ? data.message : `Missing ${DEFAULT_CONFIG.gistFilename}`;
+    throw new Error(`Gist error: ${msg}`);
+  }
+
+  const file = data.files[DEFAULT_CONFIG.gistFilename];
+  let content = file.content || "";
+  if (file.truncated && file.raw_url) {
+    const rawReq = new Request(file.raw_url);
+    content = await rawReq.loadString();
+  }
+  return JSON.parse(content);
+}
+
+async function savePlannerData(token, gistId, payload) {
+  const req = new Request(`https://api.github.com/gists/${gistId}`);
+  req.method = "PATCH";
+  req.headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/json"
+  };
+  req.body = JSON.stringify({
+    description: "Goal-Driven Task Manager Cloud Sync",
+    files: {
+      [DEFAULT_CONFIG.gistFilename]: {
+        content: JSON.stringify(payload, null, 2)
+      }
+    }
+  });
+  const res = await req.loadJSON();
+  if (!res || !res.id) {
+    throw new Error(res && res.message ? res.message : "Failed to update Gist");
+  }
+  return payload;
+}
+
+// ============================================================================
+// Task / Reminder / Inventory Helpers (mirrors src/utils/dateUtils.ts)
+// ============================================================================
+
+function formatDateYMD(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatTime12h(timeStr) {
+  if (!timeStr) return "--:--";
+  const str = String(timeStr).trim();
+  const timePart = str.includes("T") ? str.split("T")[1] : str.includes(" ") ? str.split(" ")[1] : str;
+  const parts = timePart.split(":");
+  let h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1] || "0", 10);
+  if (isNaN(h)) return str;
+  const period = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, "0")}:${String(isNaN(m) ? 0 : m).padStart(2, "0")} ${period}`;
+}
+
+function computeEndDateTime(sdt, durationMinutes) {
+  const [datePart, timePart = "10:00"] = sdt.trim().split(/[ T]/);
+  const [hh, mm] = timePart.split(":").map(n => parseInt(n, 10) || 0);
+  const totalEnd = Math.min(23 * 60 + 59, hh * 60 + mm + Math.max(0, durationMinutes || 0));
+  const endH = String(Math.floor(totalEnd / 60)).padStart(2, "0");
+  const endM = String(totalEnd % 60).padStart(2, "0");
+  return `${datePart} ${endH}:${endM}`;
+}
+
+function isTaskRepeating(task) {
+  if (task.repeat && task.repeat !== "none") return true;
+  if (task.reminder && task.reminder.enabled && task.reminder.frequency !== "once") return true;
+  return false;
+}
+
+function isTaskCompletedOnDate(task, dateStr) {
+  if (isTaskRepeating(task)) {
+    return Array.isArray(task.completedDates) && task.completedDates.includes(dateStr);
+  }
+  return task.status === "completed";
+}
+
+function isTaskSkippedOnDate(task, dateStr) {
+  if (isTaskRepeating(task)) {
+    return Array.isArray(task.skippedDates) && task.skippedDates.includes(dateStr);
+  }
+  return task.status === "skipped";
+}
+
+function isReminderForDate(reminder, targetDate) {
+  if (!reminder || !reminder.enabled || !targetDate) return false;
+  if (reminder.date && targetDate < reminder.date) return false;
+  if (!reminder.date || reminder.date === targetDate) return true;
+  if (reminder.frequency === "once") return false;
+  if (reminder.frequency === "daily") return true;
+
+  try {
+    if (reminder.frequency === "weekly") {
+      const tDay = new Date(`${targetDate}T00:00:00`).getDay();
+      const rDay = new Date(`${reminder.date}T00:00:00`).getDay();
+      return tDay === rDay;
+    }
+    if (reminder.frequency === "monthly") {
+      return targetDate.split("-")[2] === reminder.date.split("-")[2];
+    }
+    if (reminder.frequency === "yearly") {
+      return targetDate.slice(5) === reminder.date.slice(5);
+    }
+  } catch (_) {
+    return reminder.date === targetDate;
+  }
+  return false;
+}
+
+function deriveSummary(payload) {
+  const todayStr = formatDateYMD(new Date());
+  const goals = Array.isArray(payload.goals) ? payload.goals : [];
+  const allTasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const liveTasks = allTasks.filter(t => !t.isPastSnapshot);
+
+  const completedToday = liveTasks.filter(t =>
+    isTaskRepeating(t) ? isTaskCompletedOnDate(t, todayStr) : t.status === "completed"
+  );
+
+  const previousTask =
+    liveTasks
+      .filter(t => (t.status === "completed" || t.status === "skipped") && t.order < 0)
+      .sort((a, b) => b.order - a.order)[0] ||
+    completedToday.slice(-1)[0] ||
+    null;
+
+  const activeFocusCandidates = liveTasks.filter(
+    t =>
+      t.status === "in_progress" &&
+      !isTaskCompletedOnDate(t, todayStr) &&
+      !isTaskSkippedOnDate(t, todayStr)
+  );
+  const pendingCandidates = liveTasks
+    .filter(
+      t =>
+        t.status === "pending" &&
+        !isTaskCompletedOnDate(t, todayStr) &&
+        !isTaskSkippedOnDate(t, todayStr)
+    )
+    .sort((a, b) => a.order - b.order);
+
+  const currentTask = activeFocusCandidates[0] || pendingCandidates[0] || null;
+  const remainingPending = pendingCandidates.filter(t => !currentTask || t.id !== currentTask.id);
+  const upNextTask = remainingPending[0] || null;
+
+  const todayReminders = liveTasks
+    .filter(t => {
+      if (t.status === "completed" || t.status === "skipped" || t.status === "archived" || t.status === "inventory") {
+        return false;
+      }
+      if (isTaskCompletedOnDate(t, todayStr) || isTaskSkippedOnDate(t, todayStr)) return false;
+      if (t.itemType === "reminder") return true;
+      return isReminderForDate(t.reminder, todayStr);
+    })
+    .sort((a, b) => {
+      const ta = (a.reminder && a.reminder.time) || "15:45";
+      const tb = (b.reminder && b.reminder.time) || "15:45";
+      return ta.localeCompare(tb);
+    });
+
+  const inventoryTasks = liveTasks
+    .filter(t => t.status === "inventory")
+    .sort((a, b) => a.order - b.order);
+
+  const goalNameFor = goalId => {
+    const g = goals.find(item => item.id === goalId);
+    return g ? g.name.split("—")[0].trim() : "";
+  };
+
+  return {
+    todayStr,
+    goals,
+    previousTask,
+    currentTask,
+    upNextTask,
+    queueCount: (currentTask ? 1 : 0) + remainingPending.length,
+    todayReminders,
+    inventoryTasks,
+    goalNameFor
+  };
+}
+
+async function pushInventoryTaskToQueue(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const todayStr = formatDateYMD(new Date());
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+
+  const target = tasks.find(
+    t => !t.isPastSnapshot && t.status === "inventory" && (!taskId || t.id === taskId)
+  );
+  if (!target) {
+    return { pushedTask: null, payload };
+  }
+
+  const maxOrder = tasks
+    .filter(t => !t.isPastSnapshot && (t.status === "pending" || t.status === "in_progress"))
+    .reduce((m, t) => Math.max(m, t.order || 0), 0);
+
+  const sdt = (target.sdt && target.sdt.trim()) || `${todayStr} 10:00`;
+  const edt = (target.edt && target.edt.trim()) || computeEndDateTime(sdt, target.estimatedDuration);
+
+  const updatedTasks = tasks.map(t =>
+    t.id === target.id
+      ? {
+          ...t,
+          status: "pending",
+          order: maxOrder + 1,
+          sdt,
+          edt,
+          lastUpdated: new Date().toISOString()
+        }
+      : t
+  );
+
+  const updatedPayload = {
+    ...payload,
+    updatedAt: new Date().toISOString(),
+    tasks: updatedTasks
+  };
+
+  await savePlannerData(token, gistId, updatedPayload);
+  return { pushedTask: target, payload: updatedPayload };
+}
+
+function buildPushRunUrl(taskId) {
+  const base = URLScheme.forRunningScript();
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}action=push&id=${encodeURIComponent(taskId)}`;
+}
+
+// ============================================================================
+// Widget Renderers (Home Screen & Lock Screen)
+// ============================================================================
+
+function buildErrorWidget(message, webAppUrl) {
+  const w = new ListWidget();
+  w.backgroundColor = new Color("#0f172a");
+  w.url = webAppUrl;
+  const title = w.addText("Task Manager");
+  title.font = Font.boldSystemFont(13);
+  title.textColor = new Color("#60a5fa");
+  w.addSpacer(4);
+  const body = w.addText(message);
+  body.font = Font.systemFont(11);
+  body.textColor = new Color("#fca5a5");
+  return w;
+}
+
+function buildLockScreenWidget(summary, family) {
+  const w = new ListWidget();
+  w.url = URLScheme.forRunningScript();
+  const curTitle = summary.currentTask ? summary.currentTask.title : "Queue clear";
+  const curDur = summary.currentTask ? `${summary.currentTask.estimatedDuration}m` : "0m";
+  const prevTitle = summary.previousTask ? summary.previousTask.title : "None";
+
+  if (family === "accessoryInline") {
+    const line = summary.currentTask
+      ? `▶ ${curTitle} (${curDur})`
+      : `✓ Clear • ${summary.inventoryTasks.length} inv`;
+    const txt = w.addText(line);
+    txt.font = Font.mediumSystemFont(12);
+    return w;
+  }
+
+  if (family === "accessoryCircular") {
+    const stack = w.addStack();
+    stack.layoutVertically();
+    stack.centerAlignContent();
+    const num = stack.addText(`${summary.queueCount}`);
+    num.font = Font.boldSystemFont(18);
+    num.centerAlignText();
+    const lbl = stack.addText(summary.todayReminders.length > 0 ? `⏰${summary.todayReminders.length}` : "QUEUE");
+    lbl.font = Font.semiboldSystemFont(9);
+    lbl.centerAlignText();
+    return w;
+  }
+
+  // accessoryRectangular
+  const t1 = w.addText(`▶ ${curTitle} (${curDur})`);
+  t1.font = Font.boldSystemFont(12);
+  t1.lineLimit = 1;
+
+  const t2 = w.addText(`⏮ ${prevTitle}`);
+  t2.font = Font.systemFont(10);
+  t2.textOpacity = 0.78;
+  t2.lineLimit = 1;
+
+  const t3 = w.addText(`⏰ ${summary.todayReminders.length} rem · 📦 ${summary.inventoryTasks.length} inv`);
+  t3.font = Font.mediumMonospacedSystemFont(10);
+  t3.textOpacity = 0.85;
+  t3.lineLimit = 1;
+
+  return w;
+}
+
+function buildHomeWidget(summary, family, webAppUrl) {
+  const w = new ListWidget();
+  const bg = new LinearGradient();
+  bg.colors = [new Color("#0f172a"), new Color("#1e293b")];
+  bg.locations = [0, 1];
+  w.backgroundGradient = bg;
+  w.setPadding(12, 14, 12, 14);
+  w.url = webAppUrl;
+
+  const cBlue = new Color("#38bdf8");
+  const cMuted = new Color("#94a3b8");
+  const cWhite = new Color("#f8fafc");
+  const cAmber = new Color("#fbbf24");
+  const cIndigo = new Color("#a5b4fc");
+  const cCard = new Color("#1e293b", 0.9);
+  const cFocusCard = new Color("#1d4ed8", 0.28);
+
+  // Header
+  const header = w.addStack();
+  header.layoutHorizontally();
+  header.centerAlignContent();
+  const appLbl = header.addText("GOAL PLANNER");
+  appLbl.font = Font.boldMonospacedSystemFont(10);
+  appLbl.textColor = cBlue;
+  header.addSpacer();
+  const countLbl = header.addText(`Q:${summary.queueCount} • INV:${summary.inventoryTasks.length}`);
+  countLbl.font = Font.semiboldMonospacedSystemFont(10);
+  countLbl.textColor = cMuted;
+
+  w.addSpacer(6);
+
+  if (family === "small") {
+    const prevTxt = w.addText(`⏮ ${summary.previousTask ? summary.previousTask.title : "None"}`);
+    prevTxt.font = Font.systemFont(10);
+    prevTxt.textColor = cMuted;
+    prevTxt.lineLimit = 1;
+
+    w.addSpacer(4);
+
+    const curBox = w.addStack();
+    curBox.layoutVertically();
+    curBox.backgroundColor = cFocusCard;
+    curBox.cornerRadius = 8;
+    curBox.setPadding(6, 8, 6, 8);
+
+    const curLbl = curBox.addText("CURRENT");
+    curLbl.font = Font.boldMonospacedSystemFont(8);
+    curLbl.textColor = cBlue;
+
+    const curTitle = curBox.addText(summary.currentTask ? summary.currentTask.title : "All clear!");
+    curTitle.font = Font.boldSystemFont(12);
+    curTitle.textColor = cWhite;
+    curTitle.lineLimit = 2;
+
+    if (summary.currentTask) {
+      const meta = curBox.addText(
+        `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
+      );
+      meta.font = Font.mediumMonospacedSystemFont(9);
+      meta.textColor = cBlue;
+    }
+
+    w.addSpacer();
+    const foot = w.addText(`⏰ ${summary.todayReminders.length} rem · 📦 ${summary.inventoryTasks.length} inv`);
+    foot.font = Font.mediumMonospacedSystemFont(9);
+    foot.textColor = cAmber;
+    foot.lineLimit = 1;
+    return w;
+  }
+
+  // Medium or Large
+  const isLarge = family === "large" || family === "extraLarge";
+
+  // Previous Task Row
+  const prevRow = w.addStack();
+  prevRow.layoutHorizontally();
+  prevRow.centerAlignContent();
+  const prevTag = prevRow.addText("⏮ PREV ");
+  prevTag.font = Font.boldMonospacedSystemFont(9);
+  prevTag.textColor = cMuted;
+  const prevVal = prevRow.addText(summary.previousTask ? summary.previousTask.title : "None yet");
+  prevVal.font = Font.mediumSystemFont(11);
+  prevVal.textColor = new Color("#cbd5e1");
+  prevVal.lineLimit = 1;
+
+  w.addSpacer(5);
+
+  // Current Focus Card
+  const focusCard = w.addStack();
+  focusCard.layoutVertically();
+  focusCard.backgroundColor = cFocusCard;
+  focusCard.borderColor = new Color("#38bdf8", 0.5);
+  focusCard.borderWidth = 1;
+  focusCard.cornerRadius = 10;
+  focusCard.setPadding(7, 9, 7, 9);
+
+  const focusTop = focusCard.addStack();
+  focusTop.layoutHorizontally();
+  const focusBadge = focusTop.addText("★ CURRENT FOCUS");
+  focusBadge.font = Font.boldMonospacedSystemFont(9);
+  focusBadge.textColor = cBlue;
+  focusTop.addSpacer();
+  if (summary.currentTask) {
+    const durBadge = focusTop.addText(
+      `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
+    );
+    durBadge.font = Font.boldMonospacedSystemFont(9);
+    durBadge.textColor = cWhite;
+  }
+
+  focusCard.addSpacer(2);
+  const focusTitle = focusCard.addText(
+    summary.currentTask ? summary.currentTask.title : "All queued tasks completed!"
+  );
+  focusTitle.font = Font.boldSystemFont(13);
+  focusTitle.textColor = cWhite;
+  focusTitle.lineLimit = 1;
+
+  if (summary.currentTask && summary.currentTask.goalId) {
+    const gName = summary.goalNameFor(summary.currentTask.goalId);
+    if (gName) {
+      const gTxt = focusCard.addText(`Goal: ${gName}`);
+      gTxt.font = Font.mediumSystemFont(10);
+      gTxt.textColor = cIndigo;
+      gTxt.lineLimit = 1;
+    }
+  }
+
+  w.addSpacer(7);
+
+  // Bottom section: Reminders + Inventory (side-by-side on medium, stacked on large)
+  const container = w.addStack();
+  if (isLarge) {
+    container.layoutVertically();
+  } else {
+    container.layoutHorizontally();
+  }
+
+  // Reminders Column / Block
+  const remBox = container.addStack();
+  remBox.layoutVertically();
+  remBox.backgroundColor = cCard;
+  remBox.cornerRadius = 8;
+  remBox.setPadding(6, 8, 6, 8);
+
+  const remHdr = remBox.addText(`⏰ REMINDERS (${summary.todayReminders.length})`);
+  remHdr.font = Font.boldMonospacedSystemFont(9);
+  remHdr.textColor = cAmber;
+  remBox.addSpacer(3);
+
+  const remLimit = isLarge ? 3 : 2;
+  if (summary.todayReminders.length === 0) {
+    const emptyR = remBox.addText("No reminders today");
+    emptyR.font = Font.systemFont(10);
+    emptyR.textColor = cMuted;
+  } else {
+    for (const r of summary.todayReminders.slice(0, remLimit)) {
+      const rTime = formatTime12h((r.reminder && r.reminder.time) || "15:45");
+      const rDur = (r.reminder && r.reminder.durationMinutes) || r.estimatedDuration || 0;
+      const line = remBox.addText(`${rTime} ${r.title}${rDur > 0 ? ` (${rDur}m)` : ""}`);
+      line.font = Font.systemFont(10);
+      line.textColor = cWhite;
+      line.lineLimit = 1;
+      remBox.addSpacer(2);
+    }
+  }
+
+  container.addSpacer(isLarge ? 7 : 8);
+
+  // Inventory Column / Block (Tappable rows to Push to Queue!)
+  const invBox = container.addStack();
+  invBox.layoutVertically();
+  invBox.backgroundColor = cCard;
+  invBox.cornerRadius = 8;
+  invBox.setPadding(6, 8, 6, 8);
+
+  const invHdr = invBox.addText(`📦 INVENTORY (${summary.inventoryTasks.length}) · TAP TO PUSH`);
+  invHdr.font = Font.boldMonospacedSystemFont(9);
+  invHdr.textColor = cIndigo;
+  invBox.addSpacer(3);
+
+  const invLimit = isLarge ? 4 : 2;
+  if (summary.inventoryTasks.length === 0) {
+    const emptyI = invBox.addText("Inventory empty");
+    emptyI.font = Font.systemFont(10);
+    emptyI.textColor = cMuted;
+  } else {
+    for (const inv of summary.inventoryTasks.slice(0, invLimit)) {
+      const row = invBox.addStack();
+      row.layoutHorizontally();
+      row.centerAlignContent();
+      row.url = buildPushRunUrl(inv.id);
+
+      const titleTxt = row.addText(`↗ ${inv.title}`);
+      titleTxt.font = Font.mediumSystemFont(10);
+      titleTxt.textColor = cWhite;
+      titleTxt.lineLimit = 1;
+
+      row.addSpacer();
+      const durTxt = row.addText(`${inv.estimatedDuration}m`);
+      durTxt.font = Font.boldMonospacedSystemFont(9);
+      durTxt.textColor = cIndigo;
+
+      invBox.addSpacer(2);
+    }
+  }
+
+  return w;
+}
+
+// ============================================================================
+// In-App Interactive View (when opened in Scriptable / tapped from Lock Screen)
+// ============================================================================
+
+async function presentInteractiveApp(token, gistId, webAppUrl) {
+  let payload = await fetchPlannerData(token, gistId);
+  const table = new UITable();
+  table.showSeparators = true;
+
+  const populateTable = () => {
+    table.removeAllRows();
+    const summary = deriveSummary(payload);
+
+    const addHeader = (text, bgHex = "#1e293b") => {
+      const r = new UITableRow();
+      r.isHeader = true;
+      r.backgroundColor = new Color(bgHex);
+      const cell = r.addText(text);
+      cell.titleColor = Color.white();
+      cell.titleFont = Font.boldSystemFont(13);
+      table.addRow(r);
+    };
+
+    // Focus & Previous
+    addHeader(`TODAY (${summary.todayStr}) — FOCUS`, "#0f172a");
+
+    const curRow = new UITableRow();
+    curRow.height = 56;
+    curRow.addText(
+      `★ Current: ${summary.currentTask ? summary.currentTask.title : "All clear"}`,
+      summary.currentTask
+        ? `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
+        : "Queue is empty"
+    );
+    table.addRow(curRow);
+
+    const prevRow = new UITableRow();
+    prevRow.height = 46;
+    prevRow.addText(
+      `⏮ Previous: ${summary.previousTask ? summary.previousTask.title : "None recorded"}`
+    );
+    table.addRow(prevRow);
+
+    // Reminders
+    addHeader(`⏰ TODAY'S REMINDERS (${summary.todayReminders.length})`, "#78350f");
+    if (summary.todayReminders.length === 0) {
+      const r = new UITableRow();
+      r.addText("No active reminders today.");
+      table.addRow(r);
+    } else {
+      for (const rem of summary.todayReminders) {
+        const r = new UITableRow();
+        const rTime = formatTime12h((rem.reminder && rem.reminder.time) || "15:45");
+        const rDur = (rem.reminder && rem.reminder.durationMinutes) || rem.estimatedDuration || 0;
+        r.addText(rem.title, `${rTime}${rDur > 0 ? ` · ${rDur}m` : ""}`);
+        table.addRow(r);
+      }
+    }
+
+    // Inventory with Push to Queue
+    addHeader(`📦 TASK INVENTORY (${summary.inventoryTasks.length}) — TAP TO PUSH TO QUEUE`, "#312e81");
+    if (summary.inventoryTasks.length === 0) {
+      const r = new UITableRow();
+      r.addText("Inventory is empty.");
+      table.addRow(r);
+    } else {
+      for (const inv of summary.inventoryTasks) {
+        const r = new UITableRow();
+        r.height = 52;
+        const gName = inv.goalId ? summary.goalNameFor(inv.goalId) : "";
+        r.addText(inv.title, `${inv.estimatedDuration}m${gName ? ` · ${gName}` : ""}`);
+        const pushBtn = r.addButton("Push → Queue");
+        pushBtn.onTap = async () => {
+          const res = await pushInventoryTaskToQueue(token, gistId, inv.id);
+          payload = res.payload;
+          populateTable();
+          table.reload();
+          const ok = new Alert();
+          ok.title = "Pushed to Queue";
+          ok.message = `"${inv.title}" moved to Next in Queue.`;
+          ok.addAction("OK");
+          await ok.presentAlert();
+        };
+        table.addRow(r);
+      }
+    }
+
+    // Actions Row
+    addHeader("ACTIONS", "#334155");
+
+    const refreshRow = new UITableRow();
+    refreshRow.dismissOnSelect = false;
+    refreshRow.addText("↻ Refresh from Secret Gist");
+    refreshRow.onSelect = async () => {
+      payload = await fetchPlannerData(token, gistId);
+      populateTable();
+      table.reload();
+    };
+    table.addRow(refreshRow);
+
+    const openWebRow = new UITableRow();
+    openWebRow.dismissOnSelect = false;
+    openWebRow.addText("↗ Open Web App (GitHub Pages)");
+    openWebRow.onSelect = () => Safari.open(webAppUrl);
+    table.addRow(openWebRow);
+
+    const openTailscaleRow = new UITableRow();
+    openTailscaleRow.dismissOnSelect = false;
+    openTailscaleRow.addText(`↗ Open Tailscale Fallback (${DEFAULT_CONFIG.tailscaleIp})`);
+    openTailscaleRow.onSelect = () =>
+      Safari.open(`http://${DEFAULT_CONFIG.tailscaleIp}:${DEFAULT_CONFIG.tailscalePort}`);
+    table.addRow(openTailscaleRow);
+
+    const reconfigRow = new UITableRow();
+    reconfigRow.dismissOnSelect = false;
+    reconfigRow.addText("⚙ Update GitHub Token / Gist ID");
+    reconfigRow.onSelect = async () => {
+      const updated = await promptForCredentials(true);
+      token = updated.token;
+      gistId = updated.gistId;
+      payload = await fetchPlannerData(token, gistId);
+      populateTable();
+      table.reload();
+    };
+    table.addRow(reconfigRow);
+  };
+
+  populateTable();
+  await table.present(true);
+}
+
+// ============================================================================
+// Entrypoint
+// ============================================================================
+
+async function main() {
+  let { token, gistId, webAppUrl } = getStoredConfig();
+
+  if (!config.runsInWidget && (!token || !gistId)) {
+    const prompted = await promptForCredentials(true);
+    token = prompted.token;
+    gistId = prompted.gistId;
+  }
+
+  if (!token || !gistId) {
+    const errW = buildErrorWidget("Configure GitHub PAT & Gist ID inside Scriptable.", webAppUrl);
+    Script.setWidget(errW);
+    Script.complete();
+    return;
+  }
+
+  // Handle widget tap ?action=push&id=...
+  const action = args.queryParameters && args.queryParameters.action;
+  const targetTaskId = args.queryParameters && args.queryParameters.id;
+
+  if (action === "push") {
+    try {
+      const { pushedTask, payload } = await pushInventoryTaskToQueue(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      const updatedWidget = buildHomeWidget(summary, config.widgetFamily || "medium", webAppUrl);
+      Script.setWidget(updatedWidget);
+
+      if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = pushedTask ? "Pushed to Queue" : "Not Found";
+        alert.message = pushedTask
+          ? `"${pushedTask.title}" (${pushedTask.estimatedDuration}m) added to Next in Queue.`
+          : "That inventory task was already pushed or removed.";
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (err) {
+      if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Push Failed";
+        alert.message = String(err.message || err);
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    }
+    Script.complete();
+    return;
+  }
+
+  // Render Widget or Interactive UI
+  try {
+    const payload = await fetchPlannerData(token, gistId);
+    const summary = deriveSummary(payload);
+
+    if (config.runsInAccessoryWidget) {
+      const w = buildLockScreenWidget(summary, config.widgetFamily);
+      Script.setWidget(w);
+    } else if (config.runsInWidget) {
+      const w = buildHomeWidget(summary, config.widgetFamily || "medium", webAppUrl);
+      Script.setWidget(w);
+    } else {
+      await presentInteractiveApp(token, gistId, webAppUrl);
+      const latest = deriveSummary(await fetchPlannerData(token, gistId));
+      Script.setWidget(buildHomeWidget(latest, "medium", webAppUrl));
+    }
+  } catch (err) {
+    const errW = buildErrorWidget(String(err.message || err), webAppUrl);
+    Script.setWidget(errW);
+    if (!config.runsInWidget) {
+      const alert = new Alert();
+      alert.title = "Sync Error";
+      alert.message = String(err.message || err);
+      alert.addAction("OK");
+      await alert.presentAlert();
+    }
+  }
+
+  Script.complete();
+}
+
+await main();
