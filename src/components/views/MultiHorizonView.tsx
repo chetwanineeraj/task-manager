@@ -289,7 +289,7 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
                   {/* Distinct Tasks per Goal */}
                   {goals.map(g => (
                     <tr key={g.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                      <td className="py-3 px-4 font-bold border-r border-slate-200 dark:border-slate-800 font-sans text-slate-900 dark:text-white bg-slate-50/30 dark:bg-slate-850">
+                      <td className="py-3 px-4 font-bold border-r border-slate-200 dark:border-slate-800 font-sans text-slate-900 dark:text-white bg-slate-50/30 dark:bg-slate-800/70">
                         <div>{g.name.split('—')[0].trim()}</div>
                         <span className="text-[10px] font-mono text-slate-400 font-normal">
                           (Distinct)

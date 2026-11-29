@@ -485,7 +485,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
       {calendarViewMode === 'month_grid' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden font-sans">
           {/* Day Headers (Sun - Sat) */}
-          <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 text-center font-bold text-xs py-2 text-slate-700 dark:text-slate-300">
+          <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 text-center font-bold text-xs py-2 text-slate-700 dark:text-slate-300">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
               <div key={d} className={idx === 0 ? 'text-rose-600 dark:text-rose-400' : ''}>
                 {d}
@@ -592,7 +592,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
       {/* VIEW 2: WEEK STRIP VIEW (7-Day Dynamic Columns with Prev/Next Week) */}
       {calendarViewMode === 'week_strip' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between bg-slate-50 dark:bg-slate-850 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 font-mono text-xs">
+          <div className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 font-mono text-xs">
             <button
               onClick={() => setWeekOffset(weekOffset - 1)}
               className="flex items-center space-x-1 px-3 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-100"
@@ -613,7 +613,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden font-mono text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
               {weekStripDays.map(d => {
                 const dayType = getDayType(d.dateStr);
                 const badgeLetter = dayType === 'workday' ? '[W]' : dayType === 'partial' ? '[P]' : '[H]';
@@ -697,7 +697,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                   <div
                     key={'week-col-' + d.dateStr}
                     onClick={() => setActiveDayDate(d.dateStr)}
-                    className="p-2 space-y-2 cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-850/60 transition-colors"
+                    className="p-2 space-y-2 cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors"
                   >
                     {dayType === 'holiday' && (
                       <div className="p-1.5 bg-rose-50 dark:bg-rose-950/40 rounded border border-rose-200 dark:border-rose-900 text-center font-bold text-rose-700 dark:text-rose-300 font-sans text-[11px]">
@@ -740,7 +740,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
       {/* VIEW 3: WIREFRAME 5-DAY VIEW (27 Nov - 01 Dec 2026) */}
       {calendarViewMode === 'wireframe_5day' && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden font-mono text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
             {wireframeDays.map(d => {
               const dayType = getDayType(d.dateStr);
               const badgeLetter = dayType === 'workday' ? '[W]' : dayType === 'partial' ? '[P]' : '[H]';
@@ -823,7 +823,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                 <div
                   key={'col-' + d.dateStr}
                   onClick={() => setActiveDayDate(d.dateStr)}
-                  className="p-2.5 space-y-2.5 cursor-pointer hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors"
+                  className="p-2.5 space-y-2.5 cursor-pointer hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors"
                 >
                   {dayType === 'holiday' && (
                     <div className="p-2 bg-rose-50 dark:bg-rose-950/40 rounded border border-rose-200 dark:border-rose-900/60 text-center font-bold text-rose-700 dark:text-rose-300 font-sans text-xs">
@@ -861,7 +861,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                         return (
                           <div
                             key={item.id}
-                            className="p-2.5 rounded-lg border border-purple-200 dark:border-purple-850 bg-purple-50/70 dark:bg-purple-950/30 shadow-sm"
+                            className="p-2.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-purple-50/70 dark:bg-purple-950/30 shadow-sm"
                           >
                             <div className="flex items-center justify-between text-[11px] font-bold text-purple-700 dark:text-purple-300">
                               <span>{formattedTime}</span>
@@ -923,7 +923,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
       )}
 
       {/* Legend Row */}
-      <div className="bg-slate-50 dark:bg-slate-850 p-3 mt-3 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-400 font-mono text-[11px]">
+      <div className="bg-slate-50 dark:bg-slate-800/80 p-3 mt-3 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-400 font-mono text-[11px]">
         <div>
           <strong>Legend:</strong> [W]=Workday &nbsp; [P]=Partial Day &nbsp; [H]=Holiday &nbsp; 🔁=Routine &nbsp; ⇄=2-Way Sync &nbsp; ⏰=Reminder &bull; Click any day cell or header to open day agenda.
         </div>
@@ -1048,7 +1048,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                                 Event
                               </span>
                               {item.repeat && item.repeat !== 'none' && (
-                                <span className="text-[9px] bg-emerald-200 dark:bg-emerald-850 text-emerald-900 dark:text-emerald-100 px-1.5 py-0.2 rounded capitalize">
+                                <span className="text-[9px] bg-emerald-200 dark:bg-emerald-800 text-emerald-900 dark:text-emerald-100 px-1.5 py-0.2 rounded capitalize">
                                   🔁 {item.repeat}
                                 </span>
                               )}
@@ -1077,7 +1077,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                       return (
                         <div
                           key={item.id}
-                          className="p-3 bg-purple-50/60 dark:bg-purple-950/20 rounded-lg border border-purple-200 dark:border-purple-850 flex items-start justify-between"
+                          className="p-3 bg-purple-50/60 dark:bg-purple-950/20 rounded-lg border border-purple-200 dark:border-purple-800 flex items-start justify-between"
                         >
                           <div className="space-y-1">
                             <div className="flex items-center space-x-2 text-purple-700 dark:text-purple-300 font-bold">
@@ -1194,7 +1194,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
             </div>
 
             {/* Modal Footer */}
-            <div className="flex items-center justify-between px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 text-xs">
+            <div className="flex items-center justify-between px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 text-xs">
               <span className="text-slate-500 font-sans">
                 Day classification can be modified anytime to rebalance capacity budgets.
               </span>
@@ -1319,7 +1319,7 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
 
               <div className="space-y-1.5 max-h-64 overflow-y-auto bg-slate-50 dark:bg-slate-950 p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-[11px]">
                 {syncLogs.slice(0, 10).map(log => (
-                  <div key={log.id} className="pb-1.5 border-b border-slate-200/60 dark:border-slate-850 last:border-0">
+                  <div key={log.id} className="pb-1.5 border-b border-slate-200/60 dark:border-slate-800 last:border-0">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400 font-mono text-[10px]">{log.timestamp}</span>
                       <span

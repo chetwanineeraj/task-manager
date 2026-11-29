@@ -161,35 +161,35 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   ].sort((a, b) => a.timeMinutes - b.timeMinutes);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-slate-100/70 dark:bg-slate-950 font-sans overflow-y-auto lg:overflow-hidden">
+    <div className="flex-1 flex flex-col bg-slate-100/70 dark:bg-slate-950 font-sans lg:min-h-0 lg:overflow-hidden">
       {/* Mobile/Tablet Tab Switcher */}
-      <div className="lg:hidden flex border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 space-x-2 shrink-0">
+      <div className="lg:hidden sticky top-0 z-20 flex border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm px-3 py-2 space-x-1.5 shrink-0 shadow-sm">
         <button
           onClick={() => setMobileTab('completed')}
-          className={`flex-1 py-1.5 text-xs font-semibold rounded-md ${
+          className={`flex-1 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
             mobileTab === 'completed'
               ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400'
-              : 'text-slate-500'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           Completed ({completedTasks.length + completedRoutinesToday.length})
         </button>
         <button
           onClick={() => setMobileTab('focus')}
-          className={`flex-1 py-1.5 text-xs font-semibold rounded-md ${
+          className={`flex-1 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
             mobileTab === 'focus'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-500'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           Current Focus
         </button>
         <button
           onClick={() => setMobileTab('queue')}
-          className={`flex-1 py-1.5 text-xs font-semibold rounded-md ${
+          className={`flex-1 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
             mobileTab === 'queue'
               ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400'
-              : 'text-slate-500'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           Queue ({(currentTask ? 1 : 0) + (upNextTask ? 1 : 0) + nextInQueue.length})
@@ -197,18 +197,18 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
       </div>
 
       {/* Main 3-Column Workspace (Desktop) */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-3 sm:p-4 max-w-7xl mx-auto w-full min-h-0">
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 p-3 sm:p-4 max-w-7xl mx-auto w-full lg:min-h-0">
         {/* ========================================================= */}
         {/* FR-1.2 LEFT PANE: COMPLETED TASKS & ROUTINES (Col 1-3)    */}
         {/* ========================================================= */}
         <div
-          className={`lg:col-span-3 flex flex-col gap-3 min-h-0 ${
+          className={`lg:col-span-3 flex flex-col gap-3 lg:min-h-0 ${
             mobileTab !== 'completed' ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* Completed Tasks Log (Shortened to accommodate Completed Routines below) */}
-          <div className="flex-[3] min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col overflow-hidden">
-            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-850">
+          <div className="lg:flex-[3] lg:min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:overflow-hidden">
+            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/80">
               <div className="flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 font-mono">
@@ -220,7 +220,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 font-mono text-xs">
+            <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
               {completedTasks.length === 0 ? (
                 <div className="text-center py-6 text-slate-400 font-sans text-xs">
                   No tasks completed yet today.
@@ -270,7 +270,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
           </div>
 
           {/* Completed Routines Log (Directly below Completed Tasks Log) */}
-          <div className="flex-[2] min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col overflow-hidden">
+          <div className="lg:flex-[2] lg:min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:overflow-hidden">
             <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-purple-50/70 dark:bg-purple-950/20">
               <div className="flex items-center space-x-2">
                 <Repeat className="w-4 h-4 text-purple-600 dark:text-purple-400" />
@@ -283,7 +283,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 font-mono text-xs">
+            <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
               {completedRoutinesToday.length === 0 ? (
                 <div className="text-center py-6 text-slate-400 font-sans text-xs">
                   No routines completed yet today.
@@ -330,20 +330,20 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
         {/* FR-1.3 CENTER PANE: ACTIVE FOCUS STACK (Col 4-8)          */}
         {/* ========================================================= */}
         <div
-          className={`lg:col-span-6 flex flex-col space-y-3.5 min-h-0 flex-1 overflow-y-auto pr-1 pb-4 scroll-smooth ${
+          className={`lg:col-span-6 flex flex-col space-y-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1 pb-4 scroll-smooth ${
             mobileTab !== 'focus' ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* 1. Previous Task Banner (FR-1.3) */}
-          <div className="shrink-0 bg-slate-200/80 dark:bg-slate-800/90 rounded-lg px-4 py-2 border border-slate-300 dark:border-slate-700 text-xs flex items-center justify-between font-mono shadow-sm">
-            <span className="text-slate-600 dark:text-slate-300 font-medium flex items-center">
-              <span className="text-slate-400 mr-2 font-normal font-sans">⏮ Previous Task:</span>
-              <strong className="text-slate-800 dark:text-slate-100 font-sans">
+          <div className="shrink-0 bg-slate-200/80 dark:bg-slate-800/90 rounded-lg px-3.5 sm:px-4 py-2 border border-slate-300 dark:border-slate-700 text-xs flex flex-wrap items-center justify-between gap-2 font-mono shadow-sm">
+            <span className="text-slate-700 dark:text-slate-200 font-medium flex flex-wrap items-center gap-1">
+              <span className="text-slate-500 dark:text-slate-400 mr-1 font-normal font-sans">⏮ Previous Task:</span>
+              <strong className="text-slate-900 dark:text-white font-sans">
                 {previousTask ? previousTask.title : 'None recorded yet'}
               </strong>
             </span>
             {previousGoal && (
-              <span className="text-[10px] bg-slate-300/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded font-sans">
+              <span className="text-[10px] bg-slate-300/80 dark:bg-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded font-sans">
                 {previousGoal.name.split('—')[0].trim()}
               </span>
             )}
@@ -353,8 +353,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
           <div className="shrink-0 min-h-fit bg-white dark:bg-slate-900 rounded-xl border-2 border-blue-500/80 dark:border-blue-500/60 shadow-md p-4 sm:p-5 flex flex-col relative overflow-hidden">
             <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500" />
 
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 font-mono tracking-wider">
                   ★ CURRENT TASK FOCUS
                 </span>
@@ -375,15 +375,15 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
             {currentTask ? (
               <div>
-                <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-snug">
+                <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-snug break-words">
                   {currentTask.title}
                 </h3>
 
                 {/* Inline Action Controls */}
-                <div className="flex items-center flex-wrap gap-2.5 my-4">
+                <div className="flex items-center flex-wrap gap-2 my-4">
                   <button
                     onClick={() => onPromptCompleteTask(currentTask)}
-                    className="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-md hover:shadow-lg transition-all"
+                    className="flex items-center space-x-1.5 px-3.5 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-md hover:shadow-lg transition-all"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>[✓ Complete]</span>
@@ -404,8 +404,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </button>
 
                   {/* Live Stopwatch / Timer */}
-                  <div className="ml-auto flex items-center space-x-2 bg-slate-50 dark:bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <div className="sm:ml-auto flex items-center space-x-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
                       {formatTimer(elapsedSeconds)}
                     </span>
                     <button
@@ -423,7 +423,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           setTimerRunning(false);
                           setElapsedSeconds(0);
                         }}
-                        className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        className="p-1 rounded text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white"
                         title="Reset timer"
                       >
                         <RotateCcw className="w-3 h-3" />
@@ -433,10 +433,10 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                 </div>
 
                 {/* Task Metadata */}
-                <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 font-mono text-xs space-y-2 bg-slate-50/70 dark:bg-slate-850 p-3.5 rounded-lg">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-                    <span className="text-slate-700 dark:text-slate-300 flex items-center">
-                      <Bell className="w-3.5 h-3.5 text-blue-500 mr-1.5" />
+                <div className="mt-4 font-mono text-xs space-y-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3.5 rounded-lg text-slate-800 dark:text-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
+                    <span className="text-slate-700 dark:text-slate-200 flex items-center">
+                      <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 mr-1.5 shrink-0" />
                       Reminder:{' '}
                       <strong className="ml-1 text-slate-900 dark:text-white">
                         {currentTask.reminder?.enabled
@@ -444,38 +444,38 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           : 'None'}
                       </strong>
                     </span>
-                    <span className="text-slate-700 dark:text-slate-300 flex items-center">
-                      <ChevronRight className="w-3.5 h-3.5 text-emerald-500 mr-1" />
+                    <span className="text-slate-700 dark:text-slate-200 flex items-center">
+                      <ChevronRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mr-1 shrink-0" />
                       Up Next:{' '}
-                      <strong className="ml-1 text-emerald-600 dark:text-emerald-400 font-bold font-sans">
+                      <strong className="ml-1 text-emerald-700 dark:text-emerald-400 font-bold font-sans">
                         {upNextTask ? upNextTask.title : 'None in queue'}
                       </strong>
                     </span>
                   </div>
 
-                  <div className="text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      Date: <strong className="text-slate-800 dark:text-slate-200">{currentTask.sdt ? currentTask.sdt.split(' ')[0] : currentDate}</strong>
+                      Date: <strong className="text-slate-900 dark:text-white">{currentTask.sdt ? currentTask.sdt.split(' ')[0] : currentDate}</strong>
                     </span>
                     <span>
                       Scheduled:{' '}
-                      <strong className="text-slate-800 dark:text-slate-200">
+                      <strong className="text-slate-900 dark:text-white">
                         {formatTime12Hour(currentTask.sdt)} ({currentTask.estimatedDuration} mins)
                       </strong>
                     </span>
                     <span className="capitalize">
-                      Day Tag: <strong className="text-slate-800 dark:text-slate-200">{currentTask.dayTypeTag}</strong>
+                      Day Tag: <strong className="text-slate-900 dark:text-white">{currentTask.dayTypeTag}</strong>
                     </span>
                   </div>
 
-                  <div className="pt-1 text-slate-700 dark:text-slate-300 font-sans text-xs">
-                    <span className="font-mono text-slate-400 mr-1">Desc:</span>
+                  <div className="pt-1 text-slate-800 dark:text-slate-200 font-sans text-xs">
+                    <span className="font-mono text-slate-600 dark:text-slate-400 mr-1">Desc:</span>
                     {currentTask.description || 'No detailed instructions provided.'}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="text-center py-10 text-slate-400">
+              <div className="text-center py-10 text-slate-500 dark:text-slate-400">
                 <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-2 opacity-80" />
                 <p className="font-bold text-slate-800 dark:text-slate-200">All tasks completed!</p>
                 <p className="text-xs text-slate-500 mt-1">Add a new task or promote from queue.</p>
@@ -490,7 +490,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
           </div>
 
           {/* 3. Next Task Preview Card (Directly Below Current Focus Window) */}
-          <div className="shrink-0 bg-slate-50 dark:bg-slate-850 rounded-lg p-3.5 border border-slate-200 dark:border-slate-800 text-xs font-mono flex items-center justify-between shadow-sm">
+          <div className="shrink-0 bg-slate-100/90 dark:bg-slate-800 rounded-lg p-3.5 border border-slate-200 dark:border-slate-700 text-xs font-mono flex flex-wrap items-center justify-between gap-2 shadow-sm">
             <div className="flex items-center space-x-2">
               <span className="text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded font-sans flex items-center">
                 <ChevronRight className="w-3 h-3 mr-0.5 text-emerald-600" />
@@ -553,14 +553,14 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
           {/* 5. TODAY'S ACTIVE REMINDERS & DAY EVENTS PANEL (Requested below task panel) */}
           <div className="shrink-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 font-mono text-xs">
-            <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center space-x-2">
-                <Bell className="w-4 h-4 text-amber-500" />
+                <Bell className="w-4 h-4 text-amber-500 shrink-0" />
                 <span className="font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">
                   Today's Active Reminders & Day Events
                 </span>
               </div>
-              <div className="flex items-center space-x-2 font-sans">
+              <div className="flex flex-wrap items-center gap-2 font-sans">
                 <button
                   onClick={onOpenAddTask}
                   className="text-[11px] font-semibold text-blue-600 hover:text-blue-700"
@@ -592,7 +592,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   <Bell className="w-3 h-3 mr-1 text-amber-600" />
                   Active Reminders ({todayReminders.length}) &bull; Chronological
                 </span>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                <div className="space-y-1.5 lg:max-h-36 lg:overflow-y-auto">
                   {todayReminders.map(t => (
                     <div
                       key={'rem-' + t.id}
@@ -623,7 +623,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   <Calendar className="w-3 h-3 mr-1 text-emerald-600" />
                   Day Events & Routines ({todayScheduleItems.length}) &bull; Chronological
                 </span>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                <div className="space-y-1.5 lg:max-h-36 lg:overflow-y-auto">
                   {todayScheduleItems.map(item => (
                     <div
                       key={item.id}
@@ -686,13 +686,13 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
         {/* FR-1.4 RIGHT PANE: NEXT IN QUEUE & TASK INVENTORY        */}
         {/* ========================================================= */}
         <div
-          className={`lg:col-span-3 flex flex-col gap-3 min-h-0 ${
+          className={`lg:col-span-3 flex flex-col gap-3 lg:min-h-0 ${
             mobileTab !== 'queue' ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* Top: Next in Queue (Shortened to accommodate Task Inventory below) */}
-          <div className="flex-[3] min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col overflow-hidden">
-            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-850">
+          <div className="lg:flex-[3] lg:min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:overflow-hidden">
+            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-800/80">
               <div className="flex items-center space-x-2">
                 <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 font-mono">
@@ -714,23 +714,23 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 font-mono text-xs">
+            <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
             {/* 1. CURRENT FOCUS CARD AT TOP OF QUEUE */}
             {currentTask && (
               <div className="p-2.5 rounded-lg border-2 border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 shadow-sm">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start space-x-2">
-                    <span className="font-bold text-blue-700 dark:text-blue-300">#1</span>
-                    <div>
-                      <div className="flex items-center space-x-1.5">
-                        <span className="font-sans font-bold text-slate-900 dark:text-white">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start space-x-2 min-w-0 flex-1">
+                    <span className="font-bold text-blue-700 dark:text-blue-300 shrink-0">#1</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-sans font-bold text-slate-900 dark:text-white break-words">
                           {currentTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-blue-200 text-blue-900 dark:bg-blue-900 dark:text-blue-200 px-1.5 py-0.2 rounded uppercase font-bold">
                           Current Focus
                         </span>
                       </div>
-                      <div className="flex items-center space-x-2 text-[10px] text-slate-500 mt-1 font-sans">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-blue-600 dark:text-blue-400 font-mono">{formatTime12Hour(currentTask.sdt)}</span>
                         <span>&bull; {currentTask.estimatedDuration}m</span>
                         <span>&bull; Tag: {currentTask.dayTypeTag}</span>
@@ -739,11 +739,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     </div>
                   </div>
                   {/* Move Down button on Current Task */}
-                  <div className="flex items-center space-x-0.5">
+                  <div className="flex items-center space-x-0.5 shrink-0">
                     <button
                       onClick={() => moveTaskDown(currentTask.id)}
                       title="Move Down in Queue (Switch Active Focus)"
-                      className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -755,19 +755,19 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             {/* 2. Up Next Item highlighted */}
             {upNextTask && (
               <div className="p-2.5 rounded-lg border-2 border-emerald-400/80 dark:border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/30">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start space-x-2">
-                    <span className="font-bold text-emerald-700 dark:text-emerald-300">#2</span>
-                    <div>
-                      <div className="flex items-center space-x-1.5">
-                        <span className="font-sans font-bold text-slate-900 dark:text-white">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start space-x-2 min-w-0 flex-1">
+                    <span className="font-bold text-emerald-700 dark:text-emerald-300 shrink-0">#2</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-sans font-bold text-slate-900 dark:text-white break-words">
                           {upNextTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-emerald-200 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 px-1.5 py-0.2 rounded uppercase font-bold">
                           Up Next
                         </span>
                       </div>
-                      <div className="flex items-center space-x-2 text-[10px] text-slate-500 mt-1 font-sans">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-emerald-600 dark:text-emerald-400 font-mono">{formatTime12Hour(upNextTask.sdt)}</span>
                         <span>&bull; {upNextTask.estimatedDuration}m</span>
                         <span>&bull; Tag: {upNextTask.dayTypeTag}</span>
@@ -776,25 +776,25 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     </div>
                   </div>
                   {/* Move Up & Down Buttons for Up Next */}
-                  <div className="flex items-center space-x-0.5">
+                  <div className="flex items-center space-x-0.5 shrink-0">
                     <button
                       onClick={() => moveTaskUp(upNextTask.id)}
                       title="Move Up (Promote to Current Focus)"
-                      className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
+                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => moveTaskDown(upNextTask.id)}
                       title="Move Down in Queue"
-                      className="p-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => updateTask(upNextTask.id, { status: 'in_progress' })}
                       title="Promote directly to focus"
-                      className="p-1 rounded bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 ml-0.5"
+                      className="p-1.5 rounded bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 ml-0.5"
                     >
                       <Play className="w-3 h-3" />
                     </button>
@@ -809,16 +809,16 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                 key={task.id}
                 className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start space-x-2">
-                    <span className="font-bold text-slate-500 min-w-[1.25rem]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start space-x-2 min-w-0 flex-1">
+                    <span className="font-bold text-slate-500 min-w-[1.25rem] shrink-0">
                       #{idx + 3}
                     </span>
-                    <div>
-                      <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
                         {task.title}
                       </span>
-                      <div className="flex items-center space-x-2 text-[10px] text-slate-500 mt-1 font-sans">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-slate-700 dark:text-slate-300 font-mono">{formatTime12Hour(task.sdt)}</span>
                         <span>&bull; {task.estimatedDuration}m</span>
                         {task.itemType === 'reminder' && (
@@ -885,7 +885,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             );
 
             return (
-              <div className="flex-[2] min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col overflow-hidden">
+              <div className="lg:flex-[2] lg:min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:overflow-hidden">
                 <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-indigo-50/60 dark:bg-indigo-950/20 space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-2">
@@ -931,7 +931,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-2 font-mono text-xs">
+                <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
                   {filteredInventory.length === 0 ? (
                     <div className="text-center py-6 text-slate-400 font-sans text-xs">
                       No tasks in inventory. Create a Goal with effort hours &amp; tasks to populate it.

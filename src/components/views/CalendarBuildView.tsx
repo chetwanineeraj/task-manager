@@ -96,7 +96,7 @@ export const CalendarBuildView: React.FC = () => {
       {/* Main Builder Card matching Wireframe 6 */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden font-mono text-xs">
         {/* Banner with One-Click Sunday Holidays Button */}
-        <div className="bg-slate-50 dark:bg-slate-850 px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-slate-50 dark:bg-slate-800/80 px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <span className="font-bold text-slate-800 dark:text-slate-200">
             MONTH VIEW (BUILD) — DEFINE DAY TYPES & HOLIDAYS [ Jan. 27 ]
           </span>
@@ -145,7 +145,7 @@ export const CalendarBuildView: React.FC = () => {
               <div className="grid grid-cols-7 gap-1 p-2 bg-slate-50/50 dark:bg-slate-900">
                 {/* Empty prefix cells for Friday Jan 1 */}
                 {Array.from({ length: startDayOfWeek }).map((_, i) => (
-                  <div key={'empty-' + i} className="h-16 bg-slate-100/40 dark:bg-slate-850/40 rounded-md border border-transparent" />
+                  <div key={'empty-' + i} className="h-16 bg-slate-100/40 dark:bg-slate-800/40 rounded-md border border-transparent" />
                 ))}
 
                 {/* Day Cells 1 to 31 */}
@@ -196,7 +196,7 @@ export const CalendarBuildView: React.FC = () => {
             </div>
 
             {/* Selection Status & Confirm Button */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-850 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
               <div className="text-xs text-slate-700 dark:text-slate-300">
                 <span className="font-bold">Multi-Selected Dates:</span>{' '}
                 {selectedDates.length === 0 ? (

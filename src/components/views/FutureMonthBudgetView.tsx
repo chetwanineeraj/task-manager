@@ -524,7 +524,7 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
 
       {/* Main Calendar-Synced Allocation Card */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden">
-        <div className="bg-slate-50 dark:bg-slate-850 px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between font-mono text-xs">
+        <div className="bg-slate-50 dark:bg-slate-800/80 px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
           <span className="font-bold text-slate-800 dark:text-slate-200 uppercase">
             {activeMode === 'passed' ? 'Passed Days Allocation' : 'Remaining Days Allocation'} &mdash;{' '}
             {MONTH_NAMES[selectedMonth]} {selectedYear} ({activeRangeText})
@@ -694,7 +694,7 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
           </div>
 
           {/* Unallocated / Free Time Footer Row */}
-          <div className="px-6 py-4 bg-slate-50 dark:bg-slate-850 flex items-center justify-between font-mono">
+          <div className="px-4 sm:px-6 py-4 bg-slate-50 dark:bg-slate-800/80 flex flex-wrap items-center justify-between gap-3 font-mono">
             <div>
               <div className="text-sm font-extrabold text-slate-900 dark:text-white uppercase">
                 {activeMode === 'passed' ? 'Time That Went Unallocated' : 'Free Time Available to Allocate'}

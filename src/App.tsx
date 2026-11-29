@@ -66,7 +66,7 @@ const MainLayout: React.FC = () => {
   };
 
   return (
-    <div className="h-full flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
+    <div className="min-h-screen lg:h-full flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
       {/* Top Persistent Bar */}
       <Navbar
         onOpenAddTask={() => handleOpenAddTask()}
@@ -78,7 +78,7 @@ const MainLayout: React.FC = () => {
       />
 
       {/* Main View Area */}
-      <main className="flex-1 flex flex-col min-h-0 overflow-y-auto lg:overflow-hidden">
+      <main className="flex-1 flex flex-col lg:min-h-0 lg:overflow-hidden">
         {activeTab === 'exec' && (
           <DailyExecutionDashboard
             onOpenMasterRepos={handleOpenMasterRepos}
