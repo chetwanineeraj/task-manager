@@ -2,7 +2,9 @@ import {
   DayEvent,
   DayType,
   ExternalCalendarEvent,
+  GapLogEntry,
   Goal,
+  Note,
   Routine,
   Task
 } from '../types';
@@ -17,6 +19,8 @@ export interface PlannerBackupPayload {
   dayEvents: DayEvent[];
   dayClassifications: Record<string, DayType>;
   externalEvents?: ExternalCalendarEvent[];
+  notes?: Note[];
+  gapLogs?: GapLogEntry[];
 }
 
 export interface LocalBackupSnapshot {
@@ -69,7 +73,9 @@ export function parseBackupPayload(input: unknown): PlannerBackupPayload {
         : {},
     externalEvents: Array.isArray(obj.externalEvents)
       ? (obj.externalEvents as ExternalCalendarEvent[])
-      : undefined
+      : undefined,
+    notes: Array.isArray(obj.notes) ? (obj.notes as Note[]) : undefined,
+    gapLogs: Array.isArray(obj.gapLogs) ? (obj.gapLogs as GapLogEntry[]) : undefined
   };
 }
 

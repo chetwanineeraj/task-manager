@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter, TaskItemType, TaskRecurrence } from '../../types';
-import { formatTime12Hour } from '../../utils/dateUtils';
+import { formatTime12Hour, fromDateTimeLocalValue, toDateTimeLocalValue, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Bell, Share2, Plus, RotateCcw, Repeat } from 'lucide-react';
 
 interface AddTaskModalProps {
@@ -47,6 +47,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
   
   // Push to Calendar (FR-2 #7: Enables two-way synchronization)
   const [pushToCalendar, setPushToCalendar] = useState<boolean>(false);
+  const [isShadow, setIsShadow] = useState<boolean>(false);
 
   // For Day Type (FR-2 #8: Workday, Holiday, Both)
   const [dayTypeTag, setDayTypeTag] = useState<DayTypeFilter>('workday');
@@ -70,6 +71,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
     setTitle('');
     setDescription('');
     setPushToCalendar(false);
+    setIsShadow(false);
     setDayTypeTag('workday');
   };
 
@@ -92,9 +94,12 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
         frequency: reminderFrequency,
         date: reminderDate.trim(),
         time: reminderTime.trim(),
-        durationMinutes: Number(reminderDuration) || 0
+        durationMinutes: Number(reminderDuration) || 0,
+        isShadow,
+        isUrgent: reminderEnabled ? true : undefined
       },
       pushToCalendar,
+      isShadow,
       dayTypeTag
     });
 
@@ -196,10 +201,9 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                 </span>
               </div>
               <input
-                type="text"
-                value={sdt}
-                onChange={e => setSdt(e.target.value)}
-                placeholder="YYYY-MM-DD HH:mm (optional)"
+                type="datetime-local"
+                value={toDateTimeLocalValue(sdt)}
+                onChange={e => setSdt(fromDateTimeLocalValue(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
               />
             </div>
@@ -213,10 +217,9 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                 </span>
               </div>
               <input
-                type="text"
-                value={edt}
-                onChange={e => setEdt(e.target.value)}
-                placeholder="YYYY-MM-DD HH:mm (optional)"
+                type="datetime-local"
+                value={toDateTimeLocalValue(edt)}
+                onChange={e => setEdt(fromDateTimeLocalValue(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
               />
             </div>
@@ -239,8 +242,11 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
           <div className="p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-lg border border-slate-200 dark:border-slate-700/80">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center">
-                <Bell className="w-3.5 h-3.5 mr-1.5 text-blue-500" />
+                <Bell className="w-3.5 h-3.5 mr-1.5 text-rose-500" />
                 4. Reminder
+                <span className="ml-2 px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                  Urgent
+                </span>
               </span>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                 *(Reminders never roll over)*
@@ -293,11 +299,10 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                     Date
                   </label>
                   <input
-                    type="text"
+                    type="date"
                     value={reminderDate}
                     onChange={e => setReminderDate(e.target.value)}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
-                    placeholder="YYYY-MM-DD"
                   />
                 </div>
                 <div>
@@ -305,11 +310,10 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                     Time
                   </label>
                   <input
-                    type="text"
-                    value={reminderTime}
+                    type="time"
+                    value={toTimeInputValue(reminderTime)}
                     onChange={e => setReminderTime(e.target.value)}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
-                    placeholder="HH:mm (e.g. 15:45)"
                   />
                 </div>
                 <div>
@@ -442,6 +446,17 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
               </select>
             </div>
           </div>
+
+          {/* Shadow Task Toggle */}
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Task / Reminder (allows regular tasks to overlap in the same time slot)</span>
+          </label>
 
           {/* Footer Action Buttons */}
           <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800">

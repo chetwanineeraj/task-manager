@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { Goal } from '../../types';
-import { Target, Plus, Trash2, Edit2 } from 'lucide-react';
+import { Target, Plus, Trash2, Edit2, ChevronDown, ChevronUp, CheckCircle2, Clock } from 'lucide-react';
 import { EditGoalModal } from '../modals/EditGoalModal';
 
 interface GoalsViewProps {
@@ -12,6 +12,14 @@ interface GoalsViewProps {
 export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalDeletePrompt }) => {
   const { goals, tasks } = usePlanner();
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null);
+
+  const formatStamp = (val?: string) => {
+    if (!val) return '--';
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return val;
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-7xl mx-auto w-full font-sans">
@@ -55,13 +63,15 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
               {goals.map((goal, idx) => {
                 const linkedTasks = tasks.filter(t => !t.isPastSnapshot && t.goalId === goal.id);
-                const remainingTasks = linkedTasks.filter(t => t.status === 'pending' || t.status === 'in_progress').length;
+                const completedList = linkedTasks.filter(t => t.status === 'completed');
+                const pendingList = linkedTasks.filter(
+                  t => t.status === 'pending' || t.status === 'in_progress' || t.status === 'inventory'
+                );
+                const isExpanded = expandedGoalId === goal.id;
 
                 return (
-                  <tr
-                    key={goal.id}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                  >
+                  <React.Fragment key={goal.id}>
+                    <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
                     {/* Index */}
                     <td className="py-3.5 px-4 text-center font-bold text-slate-400">
                       {idx + 1}
@@ -75,6 +85,11 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
                           style={{ backgroundColor: goal.color || '#3b82f6' }}
                         />
                         <span>{goal.name}</span>
+                        {goal.isShadow && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                            Shadow
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] font-mono text-slate-400 font-normal ml-4.5 block">
                         Formula: {goal.metricType.replace('_', ' ')}
@@ -153,11 +168,15 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
 
                     {/* Tasks # */}
                     <td className="py-3.5 px-4 text-center font-bold text-slate-700 dark:text-slate-300">
-                      {goal.metricType === 'unit_ratio' ? (
-                        <span className="text-slate-400">--</span>
-                      ) : (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedGoalId(isExpanded ? null : goal.id)}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-indigo-950/50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold transition-colors"
+                        title="Show completed & pending tasks with timestamps"
+                      >
                         <span>{linkedTasks.length}</span>
-                      )}
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
                     </td>
 
                     {/* Actions */}
@@ -178,6 +197,86 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
                       </button>
                     </td>
                   </tr>
+
+                  {isExpanded && (
+                    <tr className="bg-slate-50/80 dark:bg-slate-950/60">
+                      <td colSpan={6} className="px-4 py-4 font-sans">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {/* Pending / Active Tasks */}
+                          <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center space-x-1.5">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Pending / Active ({pendingList.length})</span>
+                              </span>
+                            </div>
+                            {pendingList.length === 0 ? (
+                              <p className="text-[11px] text-slate-400 italic">No pending tasks for this goal.</p>
+                            ) : (
+                              <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                                {pendingList.map(t => (
+                                  <div
+                                    key={t.id}
+                                    className="p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                        {t.title}
+                                      </span>
+                                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 shrink-0">
+                                        {t.status.replace('_', ' ')}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] font-mono text-slate-500">
+                                      <span>Pushed: {formatStamp(t.pushedToActiveAt)}</span>
+                                      <span>Started: {formatStamp(t.startedAt)}</span>
+                                      <span>Dur: {t.estimatedDuration}m</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Completed Tasks */}
+                          <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center space-x-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Completed ({completedList.length})</span>
+                              </span>
+                            </div>
+                            {completedList.length === 0 ? (
+                              <p className="text-[11px] text-slate-400 italic">No completed tasks recorded yet.</p>
+                            ) : (
+                              <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                                {completedList.map(t => (
+                                  <div
+                                    key={t.id}
+                                    className="p-2 rounded border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                        {t.title}
+                                      </span>
+                                      <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 shrink-0">
+                                        {t.loggedTimeMinutes || t.estimatedDuration}m
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] font-mono text-slate-500">
+                                      <span>Start: {formatStamp(t.startedAt || t.pushedToActiveAt)}</span>
+                                      <span>Completed: {formatStamp(t.completedAt)}</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
             </tbody>

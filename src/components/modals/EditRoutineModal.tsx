@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter, Routine } from '../../types';
-import { clampDateTimeToMinDate, formatTime12Hour, getTodayDateStr } from '../../utils/dateUtils';
+import { clampDateTimeToMinDate, formatTime12Hour, getTodayDateStr, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Edit3, Info, Calendar } from 'lucide-react';
 
 interface EditRoutineModalProps {
@@ -118,10 +118,9 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({ isOpen, onCl
                 Start Date (&ge; {todayStr})
               </label>
               <input
-                type="text"
+                type="date"
                 value={startDate}
                 onChange={e => setStartDate(e.target.value)}
-                placeholder={todayStr}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -138,10 +137,9 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({ isOpen, onCl
                 </span>
               </div>
               <input
-                type="text"
-                value={time}
+                type="time"
+                value={toTimeInputValue(time)}
                 onChange={e => setTime(e.target.value)}
-                placeholder="07:00 or 7:00 AM"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>

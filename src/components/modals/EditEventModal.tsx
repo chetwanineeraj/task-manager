@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayEvent, DayType, EventRecurrence } from '../../types';
-import { clampDateTimeToMinDate, formatTime12Hour, getTodayDateStr } from '../../utils/dateUtils';
+import { clampDateTimeToMinDate, formatTime12Hour, getTodayDateStr, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Edit3, Calendar, Repeat, Info } from 'lucide-react';
 
 interface EditEventModalProps {
@@ -19,6 +19,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ isOpen, onClose,
   const [duration, setDuration] = useState<string>('30');
   const [dayTypeLabel, setDayTypeLabel] = useState<DayType>('workday');
   const [repeat, setRepeat] = useState<EventRecurrence>('none');
+  const [isShadow, setIsShadow] = useState<boolean>(false);
 
   const todayStr = getTodayDateStr();
 
@@ -34,6 +35,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ isOpen, onClose,
       setDuration(String(event.duration ?? 30));
       setDayTypeLabel(event.dayTypeLabel || 'workday');
       setRepeat(event.repeat || 'none');
+      setIsShadow(Boolean(event.isShadow));
     }
   }, [event, todayStr]);
 
@@ -56,7 +58,8 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ isOpen, onClose,
       time: time.trim() || '09:00',
       duration: Number.isNaN(parsedDuration) ? event.duration : Math.max(0, parsedDuration),
       dayTypeLabel,
-      repeat
+      repeat,
+      isShadow
     });
 
     onClose();
@@ -101,30 +104,28 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ isOpen, onClose,
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center">
                 <Calendar className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
-                Date (YYYY-MM-DD)
+                Date
               </label>
               <input
-                type="text"
+                type="date"
                 value={date}
                 onChange={e => setDate(e.target.value)}
-                placeholder="YYYY-MM-DD"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Time (HH:mm)
+                  Time
                 </label>
                 <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                   {formatTime12Hour(time)}
                 </span>
               </div>
               <input
-                type="text"
-                value={time}
+                type="time"
+                value={toTimeInputValue(time)}
                 onChange={e => setTime(e.target.value)}
-                placeholder="09:00 or 5:00 PM"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -176,6 +177,16 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ isOpen, onClose,
               <option value="yearly">Yearly (Repeats annually on this date)</option>
             </select>
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Event (allows regular tasks to overlap in this time slot)</span>
+          </label>
 
           <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

@@ -1,4 +1,4 @@
-import { DayEvent, DayType, Goal, Routine, Task } from '../types';
+import { DayEvent, DayType, GapLogEntry, Goal, Note, Routine, Task } from '../types';
 
 export const GIST_FILENAME = 'planner-data.json';
 
@@ -17,6 +17,8 @@ export interface SyncedPlannerPayload {
   routines: Routine[];
   dayEvents: DayEvent[];
   dayClassifications: Record<string, DayType>;
+  notes?: Note[];
+  gapLogs?: GapLogEntry[];
 }
 
 const GITHUB_API_BASE = 'https://api.github.com';

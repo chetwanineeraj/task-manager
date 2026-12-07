@@ -187,6 +187,33 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
     passedSlice ||
     remainingSlice!;
 
+  const shadowSlice = useMemo<CalendarBudgetSlice>(() => {
+    return calculateCalendarBudgetForRange({
+      year: selectedYear,
+      monthZeroIndexed: selectedMonth,
+      startDay: activeSlice.startDay,
+      endDay: activeSlice.endDay,
+      goals,
+      tasks,
+      routines,
+      dayEvents,
+      dayClassifications,
+      includeInventory: activeMode === 'remaining',
+      mode: 'shadow_only'
+    });
+  }, [
+    selectedYear,
+    selectedMonth,
+    activeSlice.startDay,
+    activeSlice.endDay,
+    goals,
+    tasks,
+    routines,
+    dayEvents,
+    dayClassifications,
+    activeMode
+  ]);
+
   const isDeficit = activeSlice.unallocatedMinutes < 0;
   const allocatedPct =
     activeSlice.totalCapacityMinutes > 0
@@ -720,6 +747,50 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
               <div className="text-[11px] text-slate-500">
                 {formatMinutesAsHours(activeSlice.unallocatedMinutes)}
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Separate Shadow Time Availability & Budgeting */}
+      <div className="mt-6 bg-white dark:bg-slate-900 rounded-xl border border-violet-200 dark:border-violet-800/70 shadow-sm overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-violet-200 dark:border-violet-800/60 bg-violet-50/60 dark:bg-violet-950/25 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-violet-900 dark:text-violet-200">
+              Shadow Time Availability &amp; Budgeting ({activeRangeText})
+            </h3>
+            <p className="text-[11px] text-violet-700/80 dark:text-violet-300/80">
+              Tracked separately using the same {formatMinutesAsHours(shadowSlice.totalCapacityMinutes)} capacity (Regular budget above includes both Regular + Shadow).
+            </p>
+          </div>
+          <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-violet-100 text-violet-800 dark:bg-violet-900/50 dark:text-violet-200">
+            Shadow Free: {formatMinutesDuration(shadowSlice.unallocatedMinutes)}
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+            <div className="text-slate-500 dark:text-slate-400">Shadow Capacity</div>
+            <div className="text-lg font-extrabold font-mono text-slate-900 dark:text-white mt-0.5">
+              {formatMinutesAsHours(shadowSlice.totalCapacityMinutes)}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-800">
+            <div className="text-violet-700 dark:text-violet-300">Shadow Allocated</div>
+            <div className="text-lg font-extrabold font-mono text-violet-700 dark:text-violet-300 mt-0.5">
+              {formatMinutesDuration(shadowSlice.totalAllocatedMinutes)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Tasks: {formatMinutesDuration(shadowSlice.otherAllocation.taskMinutes + shadowSlice.goalAllocations.reduce((s, g) => s + g.taskMinutes, 0))} &bull; Routines: {formatMinutesDuration(shadowSlice.otherAllocation.routineMinutes + shadowSlice.goalAllocations.reduce((s, g) => s + g.routineMinutes, 0))} &bull; Events: {formatMinutesDuration(shadowSlice.otherAllocation.eventMinutes)}
+            </div>
+          </div>
+          <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800">
+            <div className="text-emerald-700 dark:text-emerald-300">Shadow Time Available</div>
+            <div className="text-lg font-extrabold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
+              {formatMinutesDuration(shadowSlice.unallocatedMinutes)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {formatMinutesAsHours(shadowSlice.unallocatedMinutes)}
             </div>
           </div>
         </div>

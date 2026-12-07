@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter, Task, TaskItemType, TaskRecurrence, TaskStatus } from '../../types';
-import { clampDateTimeToMinDate, formatTime12Hour, getTodayDateStr } from '../../utils/dateUtils';
+import { clampDateTimeToMinDate, formatTime12Hour, fromDateTimeLocalValue, getTodayDateStr, toDateTimeLocalValue, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Bell, Share2, Edit3, Info, Repeat } from 'lucide-react';
 
 interface EditTaskModalProps {
@@ -31,6 +31,7 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [pushToCalendar, setPushToCalendar] = useState<boolean>(false);
+  const [isShadow, setIsShadow] = useState<boolean>(false);
   const [dayTypeTag, setDayTypeTag] = useState<DayTypeFilter>('workday');
 
   const todayStr = getTodayDateStr();
@@ -57,6 +58,7 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
       setTitle(task.title);
       setDescription(task.description || '');
       setPushToCalendar(Boolean(task.pushToCalendar));
+      setIsShadow(Boolean(task.isShadow));
       setDayTypeTag(task.dayTypeTag || 'workday');
     }
   }, [task, todayStr]);
@@ -93,9 +95,12 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
             ? clampDateTimeToMinDate(reminderDate.trim(), todayStr) || reminderDate.trim()
             : reminderDate.trim(),
         time: reminderTime.trim(),
-        durationMinutes: Number.isNaN(parsedRemDuration) ? 0 : Math.max(0, parsedRemDuration)
+        durationMinutes: Number.isNaN(parsedRemDuration) ? 0 : Math.max(0, parsedRemDuration),
+        isShadow,
+        isUrgent: reminderEnabled ? true : undefined
       },
       pushToCalendar,
+      isShadow,
       dayTypeTag
     });
 
@@ -207,10 +212,9 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
                 </span>
               </div>
               <input
-                type="text"
-                value={sdt}
-                onChange={e => setSdt(e.target.value)}
-                placeholder={`${todayStr} 10:00`}
+                type="datetime-local"
+                value={toDateTimeLocalValue(sdt)}
+                onChange={e => setSdt(fromDateTimeLocalValue(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -224,10 +228,9 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
                 </span>
               </div>
               <input
-                type="text"
-                value={edt}
-                onChange={e => setEdt(e.target.value)}
-                placeholder={`${todayStr} 11:00`}
+                type="datetime-local"
+                value={toDateTimeLocalValue(edt)}
+                onChange={e => setEdt(fromDateTimeLocalValue(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -298,11 +301,10 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
                     Date
                   </label>
                   <input
-                    type="text"
+                    type="date"
                     value={reminderDate}
                     onChange={e => setReminderDate(e.target.value)}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
-                    placeholder={todayStr}
                   />
                 </div>
                 <div>
@@ -310,11 +312,10 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
                     Time
                   </label>
                   <input
-                    type="text"
-                    value={reminderTime}
+                    type="time"
+                    value={toTimeInputValue(reminderTime)}
                     onChange={e => setReminderTime(e.target.value)}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
-                    placeholder="15:45"
                   />
                 </div>
                 <div>
@@ -436,6 +437,16 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
               </select>
             </div>
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Task / Reminder (allows regular tasks to overlap in the same time slot)</span>
+          </label>
 
           <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <button

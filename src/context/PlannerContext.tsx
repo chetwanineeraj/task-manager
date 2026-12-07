@@ -21,7 +21,9 @@ import {
   DayTypeFilter,
   ExternalCalendarEvent,
   SyncLogEntry,
-  ActiveTab
+  ActiveTab,
+  Note,
+  GapLogEntry
 } from '../types';
 import {
   INITIAL_GOALS,
@@ -69,6 +71,22 @@ interface PlannerContextType {
   setSyncEnabled: (enabled: boolean) => void;
   externalEvents: ExternalCalendarEvent[];
   syncLogs: SyncLogEntry[];
+  notes: Note[];
+  gapLogs: GapLogEntry[];
+  openGapStartTime: string | null;
+
+  // Note & Gap Audit Actions
+  addNote: (note: {
+    content: string;
+    noteType?: 'general' | 'task';
+    taskId?: string;
+    taskTitle?: string;
+    goalId?: string;
+    goalName?: string;
+    source?: 'web' | 'iphone_shortcut';
+  }) => Note;
+  deleteNote: (id: string) => void;
+  clearGapLogs: () => void;
 
   // Task Actions
   addTask: (task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>) => Task;
@@ -254,6 +272,25 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>([]);
   const [lastRolloverResult, setLastRolloverResult] = useState<RolloverResult | null>(null);
+  const [notes, setNotes] = useState<Note[]>(() => {
+    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_notes`);
+    try {
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [gapLogs, setGapLogs] = useState<GapLogEntry[]>(() => {
+    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_gap_logs`);
+    try {
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [openGapStartTime, setOpenGapStartTime] = useState<string | null>(() => {
+    return localStorage.getItem(`${LOCAL_STORAGE_KEY}_open_gap_start`) || null;
+  });
 
   const [gistConfig, setGistConfig] = useState<GistSyncConfig>(() => {
     const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_gist_config`);
@@ -283,13 +320,17 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     routines: Routine[];
     dayEvents: DayEvent[];
     dayClassifications: Record<string, DayType>;
+    notes?: Note[];
+    gapLogs?: GapLogEntry[];
   }) =>
     JSON.stringify({
       goals: data.goals,
       tasks: data.tasks,
       routines: data.routines,
       dayEvents: data.dayEvents,
-      dayClassifications: data.dayClassifications
+      dayClassifications: data.dayClassifications,
+      notes: data.notes || [],
+      gapLogs: data.gapLogs || []
     });
 
   useEffect(() => {
@@ -321,6 +362,22 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_ext_events`, JSON.stringify(externalEvents));
   }, [externalEvents]);
 
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_notes`, JSON.stringify(notes));
+  }, [notes]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_gap_logs`, JSON.stringify(gapLogs));
+  }, [gapLogs]);
+
+  useEffect(() => {
+    if (openGapStartTime) {
+      localStorage.setItem(`${LOCAL_STORAGE_KEY}_open_gap_start`, openGapStartTime);
+    } else {
+      localStorage.removeItem(`${LOCAL_STORAGE_KEY}_open_gap_start`);
+    }
+  }, [openGapStartTime]);
+
   const buildSyncPayload = useCallback(
     (updatedAt: string = new Date().toISOString()): SyncedPlannerPayload => ({
       version: 1,
@@ -329,9 +386,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       tasks,
       routines,
       dayEvents,
-      dayClassifications
+      dayClassifications,
+      notes,
+      gapLogs
     }),
-    [goals, tasks, routines, dayEvents, dayClassifications]
+    [goals, tasks, routines, dayEvents, dayClassifications, notes, gapLogs]
   );
 
   const syncPullFromGist = useCallback(
@@ -354,13 +413,17 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const nextRoutines = remote.routines || [];
           const nextDayEvents = remote.dayEvents || [];
           const nextClassifications = remote.dayClassifications || {};
+          const nextNotes = remote.notes || [];
+          const nextGapLogs = remote.gapLogs || [];
 
           lastSyncedContentHashRef.current = serializeSyncContent({
             goals: nextGoals,
             tasks: nextTasks,
             routines: nextRoutines,
             dayEvents: nextDayEvents,
-            dayClassifications: nextClassifications
+            dayClassifications: nextClassifications,
+            notes: nextNotes,
+            gapLogs: nextGapLogs
           });
           lastSyncedUpdatedAtRef.current = syncedAt;
           isApplyingRemoteRef.current = true;
@@ -369,6 +432,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setRoutines(nextRoutines);
           setDayEvents(nextDayEvents);
           setDayClassifications(nextClassifications);
+          setNotes(nextNotes);
+          setGapLogs(nextGapLogs);
           window.setTimeout(() => {
             isApplyingRemoteRef.current = false;
           }, 50);
@@ -406,7 +471,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         tasks,
         routines,
         dayEvents,
-        dayClassifications
+        dayClassifications,
+        notes,
+        gapLogs
       });
       if (!override && contentHash === lastSyncedContentHashRef.current) {
         return;
@@ -435,7 +502,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isPushingRef.current = false;
       }
     },
-    [goals, tasks, routines, dayEvents, dayClassifications, buildSyncPayload]
+    [goals, tasks, routines, dayEvents, dayClassifications, notes, gapLogs, buildSyncPayload]
   );
 
   const createAndBindSecretGist = useCallback(
@@ -483,7 +550,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       tasks,
       routines,
       dayEvents,
-      dayClassifications
+      dayClassifications,
+      notes,
+      gapLogs
     });
     if (currentHash === lastSyncedContentHashRef.current) return;
 
@@ -492,7 +561,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [goals, tasks, routines, dayEvents, dayClassifications, syncPushToGist]);
+  }, [goals, tasks, routines, dayEvents, dayClassifications, notes, gapLogs, syncPushToGist]);
 
   // Auto-pull remote changes (e.g. pushed from iOS Scriptable) on load, focus, and every 30s
   useEffect(() => {
@@ -522,7 +591,43 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     else if (activeTab === 'month') setViewDropdownSelection('Month View (Operational Rollup & Build)');
     else if (activeTab === 'budget') setViewDropdownSelection('Future Month Budget Planner (Month #2)');
     else if (activeTab === 'cal') setViewDropdownSelection('Visual Google Calendar Grid');
+    else if (activeTab === 'notes') setViewDropdownSelection('Notes & Audit Trail');
   }, [activeTab]);
+
+  const addNote: PlannerContextType['addNote'] = ({
+    content,
+    noteType = 'general',
+    taskId,
+    taskTitle,
+    goalId,
+    goalName,
+    source = 'web'
+  }) => {
+    const nowIso = new Date().toISOString();
+    const resolvedGoalName =
+      goalName || (goalId ? goals.find(g => g.id === goalId)?.name : undefined);
+    const newNote: Note = {
+      id: 'note-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+      content: content.trim(),
+      createdAt: nowIso,
+      noteType,
+      taskId,
+      taskTitle,
+      goalId,
+      goalName: resolvedGoalName,
+      source
+    };
+    setNotes(prev => [newNote, ...prev]);
+    return newNote;
+  };
+
+  const deleteNote = (id: string) => {
+    setNotes(prev => prev.filter(n => n.id !== id));
+  };
+
+  const clearGapLogs = () => {
+    setGapLogs([]);
+  };
 
   const addSyncLog = (entry: Omit<SyncLogEntry, 'id' | 'timestamp'>) => {
     const newEntry: SyncLogEntry = {
@@ -537,13 +642,24 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addTask = (taskData: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>): Task => {
     const id = 'task-' + Date.now();
     const todayStr = getTodayDateStr();
+    const nowIso = new Date().toISOString();
+    const linkedGoal = taskData.goalId ? goals.find(g => g.id === taskData.goalId) : undefined;
+    const resolvedIsShadow =
+      taskData.isShadow !== undefined ? taskData.isShadow : Boolean(linkedGoal?.isShadow);
+    const resolvedReminder = taskData.reminder?.enabled
+      ? { ...taskData.reminder, isUrgent: true }
+      : taskData.reminder;
+
     const newTask: Task = {
       ...taskData,
+      isShadow: resolvedIsShadow,
+      reminder: resolvedReminder,
       id,
       order: tasks.length + 1,
       status: 'pending',
       loggedTimeMinutes: 0,
-      lastUpdated: new Date().toISOString()
+      pushedToActiveAt: nowIso,
+      lastUpdated: nowIso
     };
 
     // If Push to Calendar enabled, create external calendar event immediately
@@ -813,7 +929,13 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const completedDates = Array.from(new Set([...(t.completedDates || []), dateStr]));
           const completionLogs = [
             ...(t.completionLogs || []).filter(log => log.date !== dateStr),
-            { date: dateStr, loggedMinutes: loggedDuration, completedAt: completedTimestamp }
+            {
+              date: dateStr,
+              loggedMinutes: loggedDuration,
+              completedAt: completedTimestamp,
+              pushedToActiveAt: t.pushedToActiveAt,
+              startedAt: t.startedAt || t.pushedToActiveAt
+            }
           ];
           return {
             ...t,
@@ -827,6 +949,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...t,
           status: 'completed',
           loggedTimeMinutes: loggedDuration,
+          startedAt: t.startedAt || t.pushedToActiveAt,
           completedAt: completedTimestamp,
           lastUpdated: new Date().toISOString()
         };
@@ -971,6 +1094,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .filter(t => !t.isPastSnapshot && (t.status === 'pending' || t.status === 'in_progress'))
       .reduce((max, t) => Math.max(max, t.order), 0);
 
+    const nowIso = new Date().toISOString();
     setTasks(prev =>
       prev.map(t =>
         t.id === taskId
@@ -980,7 +1104,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
               order: maxOrder + 1,
               sdt,
               edt,
-              lastUpdated: new Date().toISOString()
+              pushedToActiveAt: nowIso,
+              lastUpdated: nowIso
             }
           : t
       )
@@ -1444,9 +1569,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       routines,
       dayEvents,
       dayClassifications,
-      externalEvents
+      externalEvents,
+      notes,
+      gapLogs
     }),
-    [goals, tasks, routines, dayEvents, dayClassifications, externalEvents]
+    [goals, tasks, routines, dayEvents, dayClassifications, externalEvents, notes, gapLogs]
   );
 
   const restoreBackupPayload = useCallback(
@@ -1471,6 +1598,12 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (parsed.externalEvents) {
         setExternalEvents(parsed.externalEvents);
       }
+      if (parsed.notes) {
+        setNotes(parsed.notes);
+      }
+      if (parsed.gapLogs) {
+        setGapLogs(parsed.gapLogs);
+      }
       return parsed;
     },
     [buildBackupPayload]
@@ -1485,6 +1618,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setDayClassifications(INITIAL_DAY_CLASSIFICATIONS);
     setExternalEvents(INITIAL_EXTERNAL_EVENTS);
     setSyncLogs([]);
+    setNotes([]);
+    setGapLogs([]);
+    setOpenGapStartTime(null);
     setLastRolloverResult(null);
   };
 
@@ -1556,6 +1692,47 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const currentDate = '2026-11-27'; // Fixed anchor for demo matching BRD date
   const currentDayType = dayClassifications[currentDate] || 'workday';
 
+  // Automatic Gap Audit Logging & Active Task Start Timestamping
+  useEffect(() => {
+    if (currentTask) {
+      if (!currentTask.startedAt) {
+        const nowIso = new Date().toISOString();
+        setTasks(prev =>
+          prev.map(t =>
+            t.id === currentTask.id
+              ? {
+                  ...t,
+                  startedAt: nowIso,
+                  pushedToActiveAt: t.pushedToActiveAt || nowIso
+                }
+              : t
+          )
+        );
+      }
+      if (openGapStartTime) {
+        const startMs = new Date(openGapStartTime).getTime();
+        const endIso = new Date().toISOString();
+        const endMs = new Date(endIso).getTime();
+        const durationMinutes = Math.round((endMs - startMs) / 60000);
+        if (!Number.isNaN(startMs) && durationMinutes >= 1) {
+          const entry: GapLogEntry = {
+            id: 'gap-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+            date: formatDate(new Date(startMs)),
+            startTime: openGapStartTime,
+            endTime: endIso,
+            durationMinutes,
+            reason: 'no_active_task',
+            note: `No active task pushed before "${currentTask.title}"`
+          };
+          setGapLogs(prev => [entry, ...prev]);
+        }
+        setOpenGapStartTime(null);
+      }
+    } else if (!openGapStartTime) {
+      setOpenGapStartTime(new Date().toISOString());
+    }
+  }, [currentTask, openGapStartTime]);
+
   return (
     <PlannerContext.Provider
       value={{
@@ -1572,6 +1749,12 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setSyncEnabled,
         externalEvents,
         syncLogs,
+        notes,
+        gapLogs,
+        openGapStartTime,
+        addNote,
+        deleteNote,
+        clearGapLogs,
         addTask,
         updateTask,
         deleteTask,

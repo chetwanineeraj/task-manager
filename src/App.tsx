@@ -7,6 +7,7 @@ import { MultiHorizonView } from './components/views/MultiHorizonView';
 import { MonthViewContainer } from './components/views/MonthViewContainer';
 import { FutureMonthBudgetView } from './components/views/FutureMonthBudgetView';
 import { VisualCalendarView } from './components/views/VisualCalendarView';
+import { NotesView } from './components/views/NotesView';
 
 // Modals
 import { AddTaskModal } from './components/modals/AddTaskModal';
@@ -115,6 +116,8 @@ const MainLayout: React.FC = () => {
             onOpenAddEvent={date => handleOpenAddEvent(date)}
           />
         )}
+
+        {activeTab === 'notes' && <NotesView />}
       </main>
 
       {/* Global Modals */}

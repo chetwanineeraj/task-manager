@@ -23,6 +23,7 @@ export interface Goal {
   completionPercentage: number;
   color?: string;
   isArchived?: boolean;
+  isShadow?: boolean;
   countInventoryInBudget?: boolean;
   inventoryBudgetMonth?: string; // YYYY-MM
 }
@@ -37,6 +38,8 @@ export interface ReminderConfig {
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   durationMinutes: number;
+  isShadow?: boolean;
+  isUrgent?: boolean;
 }
 
 export interface EffectiveRange {
@@ -51,6 +54,8 @@ export interface TaskCompletionLog {
   date: string; // YYYY-MM-DD
   loggedMinutes: number;
   completedAt: string;
+  pushedToActiveAt?: string;
+  startedAt?: string;
 }
 
 export interface Task extends EffectiveRange {
@@ -67,10 +72,13 @@ export interface Task extends EffectiveRange {
   repeat?: TaskRecurrence;
   reminder: ReminderConfig;
   pushToCalendar: boolean;
+  isShadow?: boolean;
   dayTypeTag: DayTypeFilter;
   status: TaskStatus;
   loggedTimeMinutes: number;
   order: number;
+  pushedToActiveAt?: string;
+  startedAt?: string;
   completedAt?: string;
   skippedAt?: string;
   completedDates?: string[];
@@ -90,6 +98,7 @@ export interface Routine extends EffectiveRange {
   dayTypeTag: DayTypeFilter;
   dailyCountTracking: number;
   goalId?: string;
+  isShadow?: boolean;
   completedDates?: string[];
   completionLogs?: TaskCompletionLog[];
 }
@@ -104,6 +113,7 @@ export interface DayEvent extends EffectiveRange {
   duration: number; // in minutes
   dayTypeLabel: DayType;
   repeat?: EventRecurrence; // Daily, Weekly, Monthly, Yearly, None
+  isShadow?: boolean;
   twoWaySyncToken?: string;
   isExternal?: boolean;
 }
@@ -130,4 +140,27 @@ export interface SyncLogEntry {
   details: string;
 }
 
-export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal';
+export interface Note {
+  id: string;
+  content: string;
+  createdAt: string; // ISO timestamp
+  updatedAt?: string;
+  noteType: 'general' | 'task';
+  taskId?: string;
+  taskTitle?: string;
+  goalId?: string;
+  goalName?: string;
+  source: 'web' | 'iphone_shortcut';
+}
+
+export interface GapLogEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  startTime: string; // ISO timestamp
+  endTime: string; // ISO timestamp
+  durationMinutes: number;
+  reason: 'no_active_task';
+  note?: string;
+}
+
+export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal' | 'notes';

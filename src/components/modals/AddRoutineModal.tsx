@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter } from '../../types';
-import { getTodayDateStr } from '../../utils/dateUtils';
+import { getTodayDateStr, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Repeat, Calendar } from 'lucide-react';
 
 interface AddRoutineModalProps {
@@ -93,13 +93,12 @@ export const AddRoutineModal: React.FC<AddRoutineModalProps> = ({ isOpen, onClos
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center">
                 <Calendar className="w-3.5 h-3.5 mr-1 text-purple-500" />
-                Start Date (YYYY-MM-DD)
+                Start Date
               </label>
               <input
-                type="text"
+                type="date"
                 value={startDate}
                 onChange={e => setStartDate(e.target.value)}
-                placeholder={getTodayDateStr()}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -108,13 +107,12 @@ export const AddRoutineModal: React.FC<AddRoutineModalProps> = ({ isOpen, onClos
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Scheduled Time (HH:mm)
+                Scheduled Time
               </label>
               <input
-                type="text"
-                value={time}
+                type="time"
+                value={toTimeInputValue(time)}
                 onChange={e => setTime(e.target.value)}
-                placeholder="e.g. 07:00 or 19:00"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>

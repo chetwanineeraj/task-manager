@@ -27,6 +27,7 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
   const [color, setColor] = useState<string>('#3b82f6');
   const [countInventoryInBudget, setCountInventoryInBudget] = useState<boolean>(false);
   const [inventoryBudgetMonth, setInventoryBudgetMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [isShadow, setIsShadow] = useState<boolean>(false);
 
   useEffect(() => {
     if (goal) {
@@ -44,6 +45,7 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
       setColor(goal.color || (goal.type === 'regular' ? '#3b82f6' : '#8b5cf6'));
       setCountInventoryInBudget(Boolean(goal.countInventoryInBudget));
       setInventoryBudgetMonth(goal.inventoryBudgetMonth || getTodayDateStr().slice(0, 7));
+      setIsShadow(Boolean(goal.isShadow));
     }
   }, [goal]);
 
@@ -58,6 +60,7 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
       type,
       metricType,
       color,
+      isShadow,
       countInventoryInBudget,
       inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetMonth : undefined,
       targetUnits: metricType === 'unit_ratio' ? Number(targetUnits) || 100 : undefined,
@@ -283,6 +286,16 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
               </div>
             )}
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Goal (tasks under this goal default to Shadow &amp; count in Shadow Budget)</span>
+          </label>
 
           <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

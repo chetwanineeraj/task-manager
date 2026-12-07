@@ -398,3 +398,28 @@ export function computeEndDateTime(sdt: string, durationMinutes: number): string
   const endM = String(totalEnd % 60).padStart(2, '0');
   return `${datePart} ${endH}:${endM}`;
 }
+
+export function toDateTimeLocalValue(value?: string): string {
+  if (!value || !value.trim()) return '';
+  const trimmed = value.trim();
+  const [datePart, timePart = '10:00'] = trimmed.split(/[ T]/);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return '';
+  const totalMins = parseTimeToMinutes(timePart);
+  const hh = totalMins < 9999 ? String(Math.floor(totalMins / 60) % 24).padStart(2, '0') : '10';
+  const mm = totalMins < 9999 ? String(totalMins % 60).padStart(2, '0') : '00';
+  return `${datePart}T${hh}:${mm}`;
+}
+
+export function fromDateTimeLocalValue(value: string): string {
+  if (!value || !value.trim()) return '';
+  return value.trim().replace('T', ' ').slice(0, 16);
+}
+
+export function toTimeInputValue(value?: string): string {
+  if (!value || !value.trim()) return '';
+  const totalMins = parseTimeToMinutes(value);
+  if (totalMins >= 9999) return '';
+  const hh = String(Math.floor(totalMins / 60) % 24).padStart(2, '0');
+  const mm = String(totalMins % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}

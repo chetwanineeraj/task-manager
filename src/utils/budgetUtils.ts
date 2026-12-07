@@ -138,6 +138,7 @@ export function calculateCalendarBudgetForRange(params: {
   dayEvents: DayEvent[];
   dayClassifications: Record<string, DayType>;
   includeInventory?: boolean;
+  mode?: 'all' | 'shadow_only';
 }): CalendarBudgetSlice {
   const {
     year,
@@ -149,8 +150,10 @@ export function calculateCalendarBudgetForRange(params: {
     routines,
     dayEvents,
     dayClassifications,
-    includeInventory = false
+    includeInventory = false,
+    mode = 'all'
   } = params;
+  const shadowOnly = mode === 'shadow_only';
 
   const daysInMonth = getDaysInMonth(year, monthZeroIndexed);
   const clampedStart = Math.max(1, startDay);
@@ -160,6 +163,7 @@ export function calculateCalendarBudgetForRange(params: {
 
   const goalMap = new Map<string, GoalCalendarAllocation>();
   goals.forEach(goal => {
+    if (shadowOnly && !goal.isShadow) return;
     goalMap.set(goal.id, {
       goal,
       taskMinutes: 0,
@@ -195,10 +199,13 @@ export function calculateCalendarBudgetForRange(params: {
         if (isTaskSkippedOnDate(task, dateStr)) continue;
         if (!isTaskScheduledOnDate(task, dateStr)) continue;
 
+        const targetGoal = task.goalId ? goalMap.get(task.goalId) : undefined;
+        const isShadowTask = Boolean(task.isShadow || targetGoal?.goal.isShadow);
+        if (shadowOnly && !isShadowTask) continue;
+
         const durationMinutes = getTaskDurationOnDate(task, dateStr);
         if (durationMinutes <= 0) continue;
 
-        const targetGoal = task.goalId ? goalMap.get(task.goalId) : undefined;
         if (targetGoal) {
           targetGoal.taskMinutes += durationMinutes;
           targetGoal.totalMinutes += durationMinutes;
@@ -216,6 +223,9 @@ export function calculateCalendarBudgetForRange(params: {
         if (!isRoutineScheduledOnDate(routine, dateStr, dayType)) continue;
 
         const targetGoal = routine.goalId ? goalMap.get(routine.goalId) : undefined;
+        const isShadowRoutine = Boolean(routine.isShadow || targetGoal?.goal.isShadow);
+        if (shadowOnly && !isShadowRoutine) continue;
+
         if (targetGoal) {
           targetGoal.routineMinutes += routine.defaultDuration;
           targetGoal.totalMinutes += routine.defaultDuration;
@@ -232,6 +242,7 @@ export function calculateCalendarBudgetForRange(params: {
         if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
         if (evt.duration <= 0) continue;
         if (!isEventForDate(evt, dateStr)) continue;
+        if (shadowOnly && !evt.isShadow) continue;
 
         otherAllocation.eventMinutes += evt.duration;
         otherAllocation.totalMinutes += evt.duration;

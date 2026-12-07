@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
+import { formatDate } from '../../utils/dateUtils';
+import { downloadIcsFile, generateScheduleIcs, getMonthRangeForDate } from '../../utils/icsExport';
 import {
   Cloud,
   CheckCircle2,
@@ -11,7 +13,8 @@ import {
   Eye,
   EyeOff,
   X,
-  PlusCircle
+  PlusCircle,
+  Calendar
 } from 'lucide-react';
 
 interface GistSyncModalProps {
@@ -36,6 +39,9 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
   const [showToken, setShowToken] = useState(false);
   const [copied, setCopied] = useState(false);
   const [localMsg, setLocalMsg] = useState<string | null>(null);
+  const [exportDate, setExportDate] = useState(() => formatDate(new Date()));
+
+  const { tasks, routines, dayEvents, dayClassifications } = usePlanner();
 
   useEffect(() => {
     if (isOpen) {
@@ -121,6 +127,35 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
     a.download = 'secrets.local.json';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportIcs = (scope: 'day' | 'month') => {
+    const targetDate = exportDate || formatDate(new Date());
+    const { startDateStr, endDateStr } =
+      scope === 'month'
+        ? getMonthRangeForDate(targetDate)
+        : { startDateStr: targetDate, endDateStr: targetDate };
+
+    const { icsContent, eventCount } = generateScheduleIcs({
+      tasks,
+      routines,
+      dayEvents,
+      dayClassifications,
+      startDateStr,
+      endDateStr
+    });
+
+    if (eventCount === 0) {
+      setLocalMsg(`No tasks, reminders, routines, or events scheduled for ${scope === 'month' ? startDateStr.slice(0, 7) : targetDate}.`);
+      return;
+    }
+
+    const filename =
+      scope === 'month'
+        ? `task-manager-${startDateStr.slice(0, 7)}.ics`
+        : `task-manager-${targetDate}.ics`;
+    downloadIcsFile(filename, icsContent);
+    setLocalMsg(`Exported ${eventCount} scheduled item(s) to ${filename}.`);
   };
 
   return (
@@ -266,6 +301,44 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
                 <span>Download secrets.local.json</span>
               </button>
             </div>
+          </div>
+
+          {/* Optional iPhone / Calendar .ics Export */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center space-x-1.5">
+                <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>iPhone Schedule Export (.ics):</span>
+              </div>
+              <input
+                type="date"
+                value={exportDate}
+                onChange={e => setExportDate(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-mono text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleExportIcs('day')}
+                className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 font-semibold text-indigo-700 dark:text-indigo-300"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Day (.ics)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportIcs('month')}
+                className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 font-semibold text-indigo-700 dark:text-indigo-300"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Month (.ics)</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Includes tasks, reminders, routines &amp; day events with alerts. For native Apple Reminders sync, run Scriptable with{' '}
+              <code className="font-mono">sync:day</code> or <code className="font-mono">sync:month</code>.
+            </p>
           </div>
 
           <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-200 dark:border-slate-800">

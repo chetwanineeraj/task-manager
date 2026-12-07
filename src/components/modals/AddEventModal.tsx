@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayType, EventRecurrence } from '../../types';
-import { formatTime12Hour } from '../../utils/dateUtils';
+import { formatTime12Hour, getTodayDateStr, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Calendar, Repeat, RotateCcw } from 'lucide-react';
 
 interface AddEventModalProps {
@@ -23,6 +23,7 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
   const [duration, setDuration] = useState<string>('');
   const [dayTypeLabel, setDayTypeLabel] = useState<DayType>('workday');
   const [repeat, setRepeat] = useState<EventRecurrence>('none');
+  const [isShadow, setIsShadow] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -33,6 +34,7 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
     setDuration('');
     setDayTypeLabel('workday');
     setRepeat('none');
+    setIsShadow(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -41,11 +43,12 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
 
     addDayEvent({
       title: title.trim(),
-      date: date.trim() || initialDate || '2026-11-27',
+      date: date.trim() || initialDate || getTodayDateStr(),
       time: time.trim() || '09:00',
       duration: Number(duration) || 30,
       dayTypeLabel,
-      repeat
+      repeat,
+      isShadow
     });
 
     handleClearForm();
@@ -96,30 +99,28 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Date (YYYY-MM-DD)
+                Date
               </label>
               <input
-                type="text"
+                type="date"
                 value={date}
                 onChange={e => setDate(e.target.value)}
-                placeholder="YYYY-MM-DD"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Time (HH:mm)
+                  Time
                 </label>
                 <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                   {time ? formatTime12Hour(time) : 'Default 09:00'}
                 </span>
               </div>
               <input
-                type="text"
-                value={time}
+                type="time"
+                value={toTimeInputValue(time)}
                 onChange={e => setTime(e.target.value)}
-                placeholder="e.g. 17:00 or 5:00 PM"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono"
               />
             </div>
@@ -176,6 +177,16 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
               Recurring events automatically replicate across all past and future calendar horizons.
             </p>
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Event (allows regular tasks to overlap in this time slot)</span>
+          </label>
 
           <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

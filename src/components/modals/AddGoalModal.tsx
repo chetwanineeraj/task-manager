@@ -24,6 +24,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
   const [cadencePerWeek, setCadencePerWeek] = useState<string>('6');
   const [countInventoryInBudget, setCountInventoryInBudget] = useState<boolean>(false);
   const [inventoryBudgetMonth, setInventoryBudgetMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [isShadow, setIsShadow] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -39,6 +40,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
     setCadencePerWeek('');
     setCountInventoryInBudget(false);
     setInventoryBudgetMonth(getTodayDateStr().slice(0, 7));
+    setIsShadow(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -58,6 +60,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
       currentWeeklyCount: 0,
       completedTasksCount: 0,
       color: type === 'regular' ? '#3b82f6' : '#8b5cf6',
+      isShadow,
       countInventoryInBudget,
       inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetMonth : undefined
     });
@@ -274,6 +277,16 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
               </div>
             )}
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isShadow}
+              onChange={e => setIsShadow(e.target.checked)}
+              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+            />
+            <span>Shadow Goal (tasks under this goal default to Shadow &amp; count in Shadow Budget)</span>
+          </label>
 
           <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

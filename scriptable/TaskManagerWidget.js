@@ -20,6 +20,7 @@ const DEFAULT_CONFIG = {
   githubToken: "", // Optional: paste GitHub PAT here, or leave blank to use iOS Keychain prompt
   gistId: "",      // Optional: paste Secret Gist ID here, or leave blank to use iOS Keychain prompt
   gistFilename: "planner-data.json",
+  remindersListName: "Task Manager", // Apple Reminders list name (falls back to default list if not found)
   githubPagesUrl: "https://chetwanineeraj.github.io/task-manager/",
   tailscaleIp: "100.82.70.38",
   tailscalePort: 3000
@@ -295,6 +296,458 @@ function isReminderForDate(reminder, targetDate) {
     return reminder.date === targetDate;
   }
   return false;
+}
+
+function isDateInEffectiveRange(dateStr, effectiveFrom, effectiveUntil) {
+  if (effectiveFrom && dateStr < effectiveFrom) return false;
+  if (effectiveUntil && dateStr > effectiveUntil) return false;
+  return true;
+}
+
+function resolveDayType(dateStr, dayClassifications) {
+  if (dayClassifications && dayClassifications[dateStr]) {
+    return dayClassifications[dateStr];
+  }
+  try {
+    const parts = dateStr.split("-");
+    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    const dow = d.getDay();
+    if (dow === 0) return "holiday";
+    if (dow === 6) return "partial";
+  } catch (_) {}
+  return "workday";
+}
+
+function matchesDayType(targetDayType, filter) {
+  if (!filter || filter === "both") return true;
+  if (filter === "workday") return targetDayType === "workday" || targetDayType === "partial";
+  if (filter === "holiday") return targetDayType === "holiday";
+  return true;
+}
+
+function matchesRecurrencePattern(anchorDate, frequency, targetDate) {
+  if (frequency === "daily") return true;
+  try {
+    if (frequency === "weekly") {
+      const targetDay = new Date(`${targetDate}T00:00:00`).getDay();
+      const anchorDay = new Date(`${anchorDate || targetDate}T00:00:00`).getDay();
+      return targetDay === anchorDay;
+    }
+    if (frequency === "monthly") {
+      const targetDayOfMonth = targetDate.split("-")[2];
+      const anchorDayOfMonth = anchorDate ? anchorDate.split("-")[2] : targetDayOfMonth;
+      return targetDayOfMonth === anchorDayOfMonth;
+    }
+    if (frequency === "yearly") {
+      return targetDate.slice(5) === (anchorDate ? anchorDate.slice(5) : targetDate.slice(5));
+    }
+  } catch (_) {
+    return anchorDate === targetDate;
+  }
+  return false;
+}
+
+function isEventForDate(ev, targetDate) {
+  if (!ev || !targetDate) return false;
+  if (!ev.date || ev.date === targetDate) return true;
+  if (!ev.repeat || ev.repeat === "none") return ev.date === targetDate;
+  return matchesRecurrencePattern(ev.date, ev.repeat, targetDate);
+}
+
+function isTaskScheduledOnDate(task, dateStr) {
+  if (task.status === "inventory" || task.status === "archived") return false;
+  if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
+
+  const taskSdt = task.sdt || "";
+  const taskDate = taskSdt.split(" ")[0] || taskSdt.split("T")[0];
+  if (taskDate === dateStr) return true;
+
+  if (task.repeat && task.repeat !== "none") {
+    const startAnchor = taskDate || task.effectiveFrom;
+    if (startAnchor && dateStr < startAnchor) return false;
+    return matchesRecurrencePattern(startAnchor, task.repeat, dateStr);
+  }
+
+  return isReminderForDate(task.reminder, dateStr);
+}
+
+const WEEKLY_CADENCE_DAYS = {
+  1: [5],
+  2: [2, 5],
+  3: [1, 3, 5],
+  4: [1, 2, 4, 5],
+  5: [1, 2, 3, 4, 5],
+  6: [1, 2, 3, 4, 5, 6],
+  7: [0, 1, 2, 3, 4, 5, 6]
+};
+
+function isRoutineScheduledOnDate(routine, dateStr, dayType) {
+  if (!isDateInEffectiveRange(dateStr, routine.effectiveFrom, routine.effectiveUntil)) return false;
+  if (routine.startDate && dateStr < routine.startDate) return false;
+  if (!matchesDayType(dayType, routine.dayTypeTag)) return false;
+
+  const freq = String(routine.frequency || "daily").trim().toLowerCase();
+  const anchorDate = routine.startDate || routine.effectiveFrom;
+
+  if (freq === "daily" || freq === "every day") return true;
+  if (freq === "weekly") return matchesRecurrencePattern(anchorDate, "weekly", dateStr);
+  if (freq === "monthly") return matchesRecurrencePattern(anchorDate, "monthly", dateStr);
+  if (freq === "yearly" || freq === "annually") return matchesRecurrencePattern(anchorDate, "yearly", dateStr);
+
+  const perWeekMatch = freq.match(/^(\d+)\s*\/\s*week$/);
+  if (perWeekMatch) {
+    const count = Math.min(7, Math.max(1, parseInt(perWeekMatch[1], 10)));
+    const dow = new Date(`${dateStr}T00:00:00`).getDay();
+    return (WEEKLY_CADENCE_DAYS[count] || WEEKLY_CADENCE_DAYS[7]).includes(dow);
+  }
+  return true;
+}
+
+function isRoutineCompletedOnDate(routine, dateStr) {
+  return Array.isArray(routine.completedDates) && routine.completedDates.includes(dateStr);
+}
+
+function extractTimePart(dateTimeStr) {
+  if (!dateTimeStr) return "";
+  const str = String(dateTimeStr).trim();
+  if (str.includes("T")) return str.split("T")[1].slice(0, 5);
+  if (str.includes(" ")) return str.split(" ").slice(1).join(" ");
+  return str;
+}
+
+function parseTimeParts(timeStr, fallbackHour = 9, fallbackMinute = 0) {
+  if (!timeStr || typeof timeStr !== "string") {
+    return { hour: fallbackHour, minute: fallbackMinute };
+  }
+  const clean = timeStr.trim().toLowerCase();
+  const isPM = clean.includes("pm") || clean.includes("p.m.");
+  const isAM = clean.includes("am") || clean.includes("a.m.");
+  const numeric = clean.replace(/[^\d:]/g, "").trim();
+  if (!numeric) return { hour: fallbackHour, minute: fallbackMinute };
+
+  const parts = numeric.split(":");
+  let h = parseInt(parts[0], 10);
+  let m = parts.length > 1 ? parseInt(parts[1], 10) : 0;
+  if (isNaN(h)) return { hour: fallbackHour, minute: fallbackMinute };
+  if (isNaN(m)) m = 0;
+
+  if (isPM && h < 12) h += 12;
+  else if (isAM && h === 12) h = 0;
+
+  return {
+    hour: Math.max(0, Math.min(23, h)),
+    minute: Math.max(0, Math.min(59, m))
+  };
+}
+
+function buildLocalDate(dateStr, timeStr, fallbackHour = 9) {
+  const [y, m, d] = dateStr.split("-").map(n => parseInt(n, 10));
+  const { hour, minute } = parseTimeParts(timeStr, fallbackHour, 0);
+  return new Date(y, m - 1, d, hour, minute, 0, 0);
+}
+
+function enumerateDateStrings(startDateStr, endDateStr) {
+  const [sy, sm, sd] = startDateStr.split("-").map(Number);
+  const [ey, em, ed] = endDateStr.split("-").map(Number);
+  const cursor = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  const out = [];
+  while (cursor <= end) {
+    out.push(formatDateYMD(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return out;
+}
+
+function getSyncDateRange(mode) {
+  const now = new Date();
+  const startDateStr = formatDateYMD(now);
+  if (mode === "month") {
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { startDateStr, endDateStr: formatDateYMD(endOfMonth) };
+  }
+  if (mode === "week") {
+    const endOfWeek = new Date(now);
+    endOfWeek.setDate(now.getDate() + 6);
+    return { startDateStr, endDateStr: formatDateYMD(endOfWeek) };
+  }
+  return { startDateStr, endDateStr: startDateStr };
+}
+
+// ============================================================================
+// Apple Reminders Native Sync (Tasks, Reminders, Routines, Day Events)
+// ============================================================================
+
+const SYNC_TAG_REGEX = /\[TM-SYNC:([^:\]]+):([^:\]]+):(\d{4}-\d{2}-\d{2})\]/;
+
+function buildSyncTag(kind, id, dateStr) {
+  return `[TM-SYNC:${kind}:${id}:${dateStr}]`;
+}
+
+function collectReminderItemsForRange(payload, startDateStr, endDateStr) {
+  const goals = Array.isArray(payload.goals) ? payload.goals : [];
+  const allTasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const liveTasks = allTasks.filter(t => !t.isPastSnapshot);
+  const routines = Array.isArray(payload.routines) ? payload.routines : [];
+  const dayEvents = Array.isArray(payload.dayEvents) ? payload.dayEvents : [];
+  const dayClassifications = payload.dayClassifications || {};
+  const dates = enumerateDateStrings(startDateStr, endDateStr);
+
+  const goalNameFor = goalId => {
+    const g = goals.find(item => item.id === goalId);
+    return g && g.name ? String(g.name).split("—")[0].trim() : "";
+  };
+
+  const desired = new Map();
+
+  for (const dateStr of dates) {
+    const dayType = resolveDayType(dateStr, dayClassifications);
+
+    // 1. Tasks & Reminders (all reminders marked Urgent; dual Start + End alerts if start & end times exist)
+    for (const task of liveTasks) {
+      if (!isTaskScheduledOnDate(task, dateStr)) continue;
+      if (isTaskCompletedOnDate(task, dateStr) || isTaskSkippedOnDate(task, dateStr)) continue;
+
+      const remMatch = isReminderForDate(task.reminder, dateStr);
+      const isReminder = Boolean((task.reminder && task.reminder.enabled) || task.itemType === "reminder");
+      const startTimeStr = (remMatch && task.reminder && task.reminder.time) || extractTimePart(task.sdt) || "09:00";
+      const dueDate = buildLocalDate(dateStr, startTimeStr, 9);
+      const goalLabel = task.goalId ? goalNameFor(task.goalId) : "";
+      const shadowTag = task.isShadow ? " [Shadow]" : "";
+
+      const durationMins =
+        (remMatch && task.reminder && task.reminder.durationMinutes) ||
+        task.estimatedDuration ||
+        0;
+
+      let endDueDate = null;
+      if (isReminder) {
+        if (task.edt && task.edt.trim()) {
+          const edtParts = task.edt.trim().split(/[ T]/);
+          const edtDateStr = edtParts[0];
+          const edtTimeStr = edtParts[1] || "";
+          if (/^\d{4}-\d{2}-\d{2}$/.test(edtDateStr) && edtTimeStr) {
+            const candidate = buildLocalDate(edtDateStr, edtTimeStr, 9);
+            if (candidate.getTime() > dueDate.getTime()) {
+              endDueDate = candidate;
+            }
+          }
+        }
+        if (!endDueDate && durationMins > 0) {
+          endDueDate = new Date(dueDate.getTime() + durationMins * 60000);
+        }
+      }
+
+      if (isReminder && endDueDate) {
+        const startKey = `task_start:${task.id}:${dateStr}`;
+        const startNotes = [buildSyncTag("task_start", task.id, dateStr), "Priority: URGENT (Start Alert)"];
+        if (goalLabel) startNotes.push(`Goal: ${goalLabel}`);
+        if (task.description) startNotes.push(task.description);
+
+        desired.set(startKey, {
+          key: startKey,
+          dateStr,
+          title: `🚨 [Start] ${task.title}${shadowTag}`,
+          dueDate,
+          notes: startNotes.join("\n"),
+          priority: 1
+        });
+
+        const endDateStr = formatDateYMD(endDueDate);
+        const endKey = `task_end:${task.id}:${dateStr}`;
+        const endNotes = [buildSyncTag("task_end", task.id, dateStr), "Priority: URGENT (End Alert)"];
+        if (goalLabel) endNotes.push(`Goal: ${goalLabel}`);
+        if (task.description) endNotes.push(task.description);
+
+        desired.set(endKey, {
+          key: endKey,
+          dateStr: endDateStr,
+          title: `🔔 [End] ${task.title}${shadowTag}`,
+          dueDate: endDueDate,
+          notes: endNotes.join("\n"),
+          priority: 1
+        });
+      } else {
+        const key = `task:${task.id}:${dateStr}`;
+        const tag = buildSyncTag("task", task.id, dateStr);
+        const notesParts = [tag];
+        if (isReminder) notesParts.push("Priority: URGENT");
+        if (goalLabel) notesParts.push(`Goal: ${goalLabel}`);
+        if (task.description) notesParts.push(task.description);
+
+        desired.set(key, {
+          key,
+          dateStr,
+          title: `${isReminder ? "🚨 " : ""}${task.title}${shadowTag}`,
+          dueDate,
+          notes: notesParts.join("\n"),
+          priority: isReminder ? 1 : 0
+        });
+      }
+    }
+
+    // 2. Routines
+    for (const routine of routines) {
+      if (!isRoutineScheduledOnDate(routine, dateStr, dayType)) continue;
+      if (isRoutineCompletedOnDate(routine, dateStr)) continue;
+
+      const dueDate = buildLocalDate(dateStr, routine.time || "08:00", 8);
+      const key = `routine:${routine.id}:${dateStr}`;
+      const tag = buildSyncTag("routine", routine.id, dateStr);
+      desired.set(key, {
+        key,
+        dateStr,
+        title: `🔁 ${routine.name}`,
+        dueDate,
+        notes: `${tag}\nRoutine (${routine.frequency || "Daily"})`,
+        priority: 0
+      });
+    }
+
+    // 3. Day Events (with repeat frequency)
+    for (const ev of dayEvents) {
+      if (!isDateInEffectiveRange(dateStr, ev.effectiveFrom, ev.effectiveUntil)) continue;
+      if (!isEventForDate(ev, dateStr)) continue;
+
+      const dueDate = buildLocalDate(dateStr, ev.time || "09:00", 9);
+      const key = `event:${ev.id}:${dateStr}`;
+      const tag = buildSyncTag("event", ev.id, dateStr);
+      const repeatLabel = ev.repeat && ev.repeat !== "none" ? ` · 🔁 ${ev.repeat}` : "";
+      const shadowTag = ev.isShadow ? " [Shadow]" : "";
+      desired.set(key, {
+        key,
+        dateStr,
+        title: `📅 ${ev.title}${repeatLabel}${shadowTag}`,
+        dueDate,
+        notes: `${tag}\nDay Event (${ev.dayTypeLabel || "workday"})\nRepeat: ${ev.repeat || "none"}`,
+        priority: 1
+      });
+    }
+  }
+
+  return desired;
+}
+
+async function resolveTargetRemindersList() {
+  const targetName = String(DEFAULT_CONFIG.remindersListName || "Task Manager").trim().toLowerCase();
+  const lists = await Calendar.forReminders();
+  const matched = lists.find(c => String(c.title || "").trim().toLowerCase() === targetName);
+  if (matched) return matched;
+  return await Calendar.defaultForReminders();
+}
+
+async function syncScheduleToAppleReminders(payload, mode = "day") {
+  const { startDateStr, endDateStr } = getSyncDateRange(mode);
+  const targetList = await resolveTargetRemindersList();
+  const existingReminders = await Reminder.allIncomplete([targetList]);
+  const desired = collectReminderItemsForRange(payload, startDateStr, endDateStr);
+
+  const existingByKey = new Map();
+  let removed = 0;
+
+  for (const rem of existingReminders) {
+    const match = String(rem.notes || "").match(SYNC_TAG_REGEX);
+    if (!match) continue;
+    const key = `${match[1]}:${match[2]}:${match[3]}`;
+    const itemDateStr = match[3];
+
+    if (desired.has(key)) {
+      if (!existingByKey.has(key)) {
+        existingByKey.set(key, rem);
+      } else {
+        // Deduplicate if an earlier manual run left a copy
+        await rem.remove();
+        removed += 1;
+      }
+    } else if ((itemDateStr >= startDateStr && itemDateStr <= endDateStr) || itemDateStr < startDateStr) {
+      // Remove reminders in synced window (or stale past ones) that were completed/skipped/removed
+      await rem.remove();
+      removed += 1;
+    }
+  }
+
+  let created = 0;
+  let updated = 0;
+
+  for (const [key, item] of desired.entries()) {
+    const existing = existingByKey.get(key);
+    if (existing) {
+      const existingTime = existing.dueDate ? existing.dueDate.getTime() : 0;
+      const desiredTime = item.dueDate.getTime();
+      const changed =
+        existing.title !== item.title ||
+        Math.abs(existingTime - desiredTime) > 1000 ||
+        !existing.dueDateIncludesTime ||
+        (existing.notes || "") !== item.notes;
+
+      if (changed) {
+        existing.title = item.title;
+        existing.dueDate = item.dueDate;
+        existing.dueDateIncludesTime = true;
+        existing.notes = item.notes;
+        existing.priority = item.priority;
+        await existing.save();
+        updated += 1;
+      }
+    } else {
+      const rem = new Reminder();
+      rem.calendar = targetList;
+      rem.title = item.title;
+      rem.dueDate = item.dueDate;
+      rem.dueDateIncludesTime = true;
+      rem.notes = item.notes;
+      rem.priority = item.priority;
+      await rem.save();
+      created += 1;
+    }
+  }
+
+  return {
+    listTitle: targetList.title,
+    mode,
+    startDateStr,
+    endDateStr,
+    created,
+    updated,
+    removed,
+    total: desired.size
+  };
+}
+
+async function addNoteToActiveTaskFromIphone(token, gistId, noteText) {
+  const cleanText = String(noteText || "").trim();
+  if (!cleanText) {
+    throw new Error("Note text is empty.");
+  }
+
+  const payload = await fetchPlannerData(token, gistId);
+  const summary = deriveSummary(payload);
+  const activeTask = summary.currentTask;
+  const activeGoal = activeTask && activeTask.goalId
+    ? (Array.isArray(payload.goals) ? payload.goals.find(g => g.id === activeTask.goalId) : null)
+    : null;
+
+  const newNote = {
+    id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    content: cleanText,
+    createdAt: new Date().toISOString(),
+    noteType: activeTask ? "task" : "general",
+    taskId: activeTask ? activeTask.id : undefined,
+    taskTitle: activeTask ? activeTask.title : undefined,
+    goalId: activeTask ? activeTask.goalId : undefined,
+    goalName: activeGoal ? activeGoal.name : undefined,
+    source: "iphone_shortcut"
+  };
+
+  const existingNotes = Array.isArray(payload.notes) ? payload.notes : [];
+  const updatedPayload = {
+    ...payload,
+    updatedAt: new Date().toISOString(),
+    notes: [newNote, ...existingNotes]
+  };
+
+  await savePlannerData(token, gistId, updatedPayload);
+  return { note: newNote, activeTask, activeGoal };
 }
 
 function deriveSummary(payload) {
@@ -780,6 +1233,86 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
       }
     }
 
+    // Apple Reminders Sync
+    addHeader("APPLE REMINDERS SYNC (TASKS + REMINDERS + ROUTINES)", "#065f46");
+
+    const syncDayRow = new UITableRow();
+    syncDayRow.dismissOnSelect = false;
+    syncDayRow.addText("⏰ Sync Today → Apple Reminders");
+    syncDayRow.onSelect = async () => {
+      try {
+        payload = await fetchPlannerData(token, gistId);
+        const res = await syncScheduleToAppleReminders(payload, "day");
+        const ok = new Alert();
+        ok.title = "Today Synced to Reminders";
+        ok.message = `List: "${res.listTitle}"\nRange: ${res.startDateStr}\nCreated: ${res.created} · Updated: ${res.updated} · Removed: ${res.removed} (Total: ${res.total})`;
+        ok.addAction("OK");
+        await ok.presentAlert();
+      } catch (err) {
+        const errAlert = new Alert();
+        errAlert.title = "Reminders Sync Failed";
+        errAlert.message = String(err.message || err);
+        errAlert.addAction("OK");
+        await errAlert.presentAlert();
+      }
+    };
+    table.addRow(syncDayRow);
+
+    const syncMonthRow = new UITableRow();
+    syncMonthRow.dismissOnSelect = false;
+    syncMonthRow.addText("🗓 Sync This Month → Apple Reminders");
+    syncMonthRow.onSelect = async () => {
+      try {
+        payload = await fetchPlannerData(token, gistId);
+        const res = await syncScheduleToAppleReminders(payload, "month");
+        const ok = new Alert();
+        ok.title = "Month Synced to Reminders";
+        ok.message = `List: "${res.listTitle}"\nRange: ${res.startDateStr} → ${res.endDateStr}\nCreated: ${res.created} · Updated: ${res.updated} · Removed: ${res.removed} (Total: ${res.total})`;
+        ok.addAction("OK");
+        await ok.presentAlert();
+      } catch (err) {
+        const errAlert = new Alert();
+        errAlert.title = "Reminders Sync Failed";
+        errAlert.message = String(err.message || err);
+        errAlert.addAction("OK");
+        await errAlert.presentAlert();
+      }
+    };
+    table.addRow(syncMonthRow);
+
+    const addNoteRow = new UITableRow();
+    addNoteRow.dismissOnSelect = false;
+    addNoteRow.addText("📝 Add Note (Auto-tags Active Task & Goal)");
+    addNoteRow.onSelect = async () => {
+      const prompt = new Alert();
+      prompt.title = "Add Note";
+      prompt.message = "Attaches current date/time, active Task & Goal automatically.";
+      prompt.addTextField("Write note...", "");
+      prompt.addAction("Save Note");
+      prompt.addCancelAction("Cancel");
+      const choice = await prompt.presentAlert();
+      if (choice === -1) return;
+      const text = (prompt.textFieldValue(0) || "").trim();
+      if (!text) return;
+      try {
+        const res = await addNoteToActiveTaskFromIphone(token, gistId, text);
+        const ok = new Alert();
+        ok.title = "Note Saved";
+        ok.message = res.activeTask
+          ? `Saved under "${res.activeTask.title}"`
+          : "Saved as General Note";
+        ok.addAction("OK");
+        await ok.presentAlert();
+      } catch (err) {
+        const errAlert = new Alert();
+        errAlert.title = "Save Note Failed";
+        errAlert.message = String(err.message || err);
+        errAlert.addAction("OK");
+        await errAlert.presentAlert();
+      }
+    };
+    table.addRow(addNoteRow);
+
     // Actions Row
     addHeader("ACTIONS", "#334155");
 
@@ -847,11 +1380,118 @@ async function main() {
     return;
   }
 
-  // Handle widget tap ?action=push&id=...
-  const action = args.queryParameters && args.queryParameters.action;
+  // Handle Shortcuts parameter or widget URL (?action=push|sync_day|sync_month|add_note)
+  const rawShortcutStr =
+    typeof args.shortcutParameter === "string" ? args.shortcutParameter.trim() : "";
+  const shortcutParam =
+    rawShortcutStr
+      ? rawShortcutStr.toLowerCase()
+      : args.shortcutParameter && typeof args.shortcutParameter === "object"
+      ? String(args.shortcutParameter.action || "").trim().toLowerCase()
+      : "";
+  const rawAction = String(
+    (args.queryParameters && args.queryParameters.action) || shortcutParam || ""
+  )
+    .trim()
+    .toLowerCase();
   const targetTaskId = args.queryParameters && args.queryParameters.id;
 
-  if (action === "push") {
+  if (rawAction === "add_note" || rawAction.startsWith("add_note:") || rawAction.startsWith("note:")) {
+    let noteText = "";
+    if (args.queryParameters && args.queryParameters.text) {
+      noteText = String(args.queryParameters.text);
+    } else if (args.shortcutParameter && typeof args.shortcutParameter === "object" && args.shortcutParameter.text) {
+      noteText = String(args.shortcutParameter.text);
+    } else if (rawShortcutStr.includes(":")) {
+      noteText = rawShortcutStr.slice(rawShortcutStr.indexOf(":") + 1);
+    }
+
+    if (!noteText.trim() && !config.runsInWidget) {
+      const prompt = new Alert();
+      prompt.title = "Add Note (Active Task)";
+      prompt.message = "Attaches date/time, active Task & Goal automatically.";
+      prompt.addTextField("Write note...", "");
+      prompt.addAction("Save Note");
+      prompt.addCancelAction("Cancel");
+      const choice = await prompt.presentAlert();
+      if (choice !== -1) {
+        noteText = prompt.textFieldValue(0) || "";
+      }
+    }
+
+    try {
+      const res = await addNoteToActiveTaskFromIphone(token, gistId, noteText);
+      const msg = res.activeTask
+        ? `Saved note under "${res.activeTask.title}"`
+        : "Saved general note";
+      if (config.runsInSiri || args.shortcutParameter) {
+        Script.setShortcutOutput(msg);
+      } else if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Note Saved";
+        alert.message = msg;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (err) {
+      const errMsg = String(err.message || err);
+      if (config.runsInSiri || args.shortcutParameter) {
+        Script.setShortcutOutput(`Note failed: ${errMsg}`);
+      } else if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Save Note Failed";
+        alert.message = errMsg;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    }
+    Script.complete();
+    return;
+  }
+
+  if (
+    rawAction === "sync_day" ||
+    rawAction === "sync:day" ||
+    rawAction === "sync_month" ||
+    rawAction === "sync:month" ||
+    rawAction === "sync_week" ||
+    rawAction === "sync:week"
+  ) {
+    const mode = rawAction.includes("month")
+      ? "month"
+      : rawAction.includes("week")
+      ? "week"
+      : "day";
+    try {
+      const payload = await fetchPlannerData(token, gistId);
+      const res = await syncScheduleToAppleReminders(payload, mode);
+      const msg = `Synced ${res.mode} (${res.startDateStr}..${res.endDateStr}) to "${res.listTitle}": +${res.created} / ~${res.updated} / -${res.removed} (total ${res.total})`;
+      if (config.runsInSiri || args.shortcutParameter) {
+        Script.setShortcutOutput(msg);
+      } else if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Apple Reminders Synced";
+        alert.message = msg;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (err) {
+      const errMsg = String(err.message || err);
+      if (config.runsInSiri || args.shortcutParameter) {
+        Script.setShortcutOutput(`Sync failed: ${errMsg}`);
+      } else if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Reminders Sync Failed";
+        alert.message = errMsg;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    }
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "push") {
     try {
       const { pushedTask, payload } = await pushInventoryTaskToQueue(token, gistId, targetTaskId);
       const summary = deriveSummary(payload);
