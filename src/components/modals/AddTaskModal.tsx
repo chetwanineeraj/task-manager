@@ -37,7 +37,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
   
   // Reminder Toggle (FR-2 #4: Binary toggle. Selecting Yes dynamically expands sub-fields)
   const [reminderEnabled, setReminderEnabled] = useState<boolean>(false);
-  const [reminderFrequency, setReminderFrequency] = useState<'once' | 'daily' | 'weekly' | 'monthly' | 'yearly'>('once');
+  const [reminderFrequency, setReminderFrequency] = useState<'once' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly'>('once');
   const [reminderDate, setReminderDate] = useState<string>('');
   const [reminderTime, setReminderTime] = useState<string>('');
   const [reminderDuration, setReminderDuration] = useState<string>('');
@@ -289,6 +289,8 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                   >
                     <option value="once">Once</option>
                     <option value="daily">Daily</option>
+                    <option value="weekday">Weekday (Workdays)</option>
+                    <option value="holiday">Holiday (Holidays)</option>
                     <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>
                     <option value="yearly">Yearly</option>
@@ -440,6 +442,8 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
               >
                 <option value="none">None (One-time task)</option>
                 <option value="daily">Daily (Repeats every day)</option>
+                <option value="weekday">Weekday (Calendar Workdays only)</option>
+                <option value="holiday">Holiday (Calendar Holidays only)</option>
                 <option value="weekly">Weekly (Repeats weekly)</option>
                 <option value="monthly">Monthly (Repeats monthly)</option>
                 <option value="yearly">Yearly (Repeats yearly)</option>

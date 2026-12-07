@@ -197,13 +197,14 @@ export function calculateCalendarBudgetForRange(params: {
       // 1. Tasks scheduled on this calendar date (including repeating tasks & reminders with positive duration)
       for (const task of activeTasks) {
         if (isTaskSkippedOnDate(task, dateStr)) continue;
-        if (!isTaskScheduledOnDate(task, dateStr)) continue;
+        if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
 
         const targetGoal = task.goalId ? goalMap.get(task.goalId) : undefined;
-        const isShadowTask = Boolean(task.isShadow || targetGoal?.goal.isShadow);
+        const rawGoal = task.goalId ? goals.find(g => g.id === task.goalId) : undefined;
+        const isShadowTask = Boolean(task.isShadow || rawGoal?.isShadow);
         if (shadowOnly && !isShadowTask) continue;
 
-        const durationMinutes = getTaskDurationOnDate(task, dateStr);
+        const durationMinutes = getTaskDurationOnDate(task, dateStr, dayType);
         if (durationMinutes <= 0) continue;
 
         if (targetGoal) {
@@ -241,7 +242,7 @@ export function calculateCalendarBudgetForRange(params: {
       for (const evt of dayEvents) {
         if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
         if (evt.duration <= 0) continue;
-        if (!isEventForDate(evt, dateStr)) continue;
+        if (!isEventForDate(evt, dateStr, dayType)) continue;
         if (shadowOnly && !evt.isShadow) continue;
 
         otherAllocation.eventMinutes += evt.duration;

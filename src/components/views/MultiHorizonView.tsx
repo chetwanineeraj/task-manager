@@ -120,9 +120,9 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
 
       for (const task of activeTasks) {
         if (isTaskSkippedOnDate(task, dateStr)) continue;
-        if (!isTaskScheduledOnDate(task, dateStr)) continue;
+        if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
 
-        const mins = getTaskDurationOnDate(task, dateStr);
+        const mins = getTaskDurationOnDate(task, dateStr, dayType);
         const key = task.title.trim().toLowerCase();
         const existing = taskGroupMap.get(key);
         if (existing) {
@@ -154,7 +154,7 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
 
       for (const evt of dayEvents) {
         if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
-        if (!isEventForDate(evt, dateStr)) continue;
+        if (!isEventForDate(evt, dateStr, dayType)) continue;
 
         const cleanTitle = evt.title.replace(/^\d\d:\d\d\s*/, '').trim();
         const key = cleanTitle.toLowerCase();

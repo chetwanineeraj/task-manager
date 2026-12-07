@@ -34,7 +34,7 @@ export type TaskStatus = 'inventory' | 'pending' | 'in_progress' | 'completed' |
 
 export interface ReminderConfig {
   enabled: boolean;
-  frequency: 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+  frequency: 'once' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly';
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   durationMinutes: number;
@@ -48,7 +48,7 @@ export interface EffectiveRange {
   isPastSnapshot?: boolean;
 }
 
-export type TaskRecurrence = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type TaskRecurrence = 'none' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly';
 
 export interface TaskCompletionLog {
   date: string; // YYYY-MM-DD
@@ -103,7 +103,7 @@ export interface Routine extends EffectiveRange {
   completionLogs?: TaskCompletionLog[];
 }
 
-export type EventRecurrence = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type EventRecurrence = 'none' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly';
 
 export interface DayEvent extends EffectiveRange {
   id: string;

@@ -169,6 +169,8 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
             >
               <option value="none">None (Does not repeat)</option>
               <option value="daily">Daily (Repeats every day)</option>
+              <option value="weekday">Weekday (Calendar Workdays only)</option>
+              <option value="holiday">Holiday (Calendar Holidays only)</option>
               <option value="weekly">Weekly (Repeats same day every week)</option>
               <option value="monthly">Monthly (Repeats same date each month)</option>
               <option value="yearly">Yearly (Repeats annually on this date)</option>

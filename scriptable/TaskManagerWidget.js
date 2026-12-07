@@ -273,29 +273,13 @@ function isTaskSkippedOnDate(task, dateStr) {
   return task.status === "skipped";
 }
 
-function isReminderForDate(reminder, targetDate) {
+function isReminderForDate(reminder, targetDate, dayType) {
   if (!reminder || !reminder.enabled || !targetDate) return false;
   if (reminder.date && targetDate < reminder.date) return false;
-  if (!reminder.date || reminder.date === targetDate) return true;
-  if (reminder.frequency === "once") return false;
-  if (reminder.frequency === "daily") return true;
-
-  try {
-    if (reminder.frequency === "weekly") {
-      const tDay = new Date(`${targetDate}T00:00:00`).getDay();
-      const rDay = new Date(`${reminder.date}T00:00:00`).getDay();
-      return tDay === rDay;
-    }
-    if (reminder.frequency === "monthly") {
-      return targetDate.split("-")[2] === reminder.date.split("-")[2];
-    }
-    if (reminder.frequency === "yearly") {
-      return targetDate.slice(5) === reminder.date.slice(5);
-    }
-  } catch (_) {
-    return reminder.date === targetDate;
+  if (reminder.frequency === "once") {
+    return !reminder.date || reminder.date === targetDate;
   }
-  return false;
+  return matchesRecurrencePattern(reminder.date, reminder.frequency, targetDate, dayType);
 }
 
 function isDateInEffectiveRange(dateStr, effectiveFrom, effectiveUntil) {
@@ -304,17 +288,28 @@ function isDateInEffectiveRange(dateStr, effectiveFrom, effectiveUntil) {
   return true;
 }
 
+function isDefaultHolidayDate(dateStr) {
+  try {
+    const parts = dateStr.split("-");
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    const d = new Date(year, month, day);
+    const dow = d.getDay();
+    if (dow === 0) return true;
+    if (dow === 6) {
+      const nthSat = Math.ceil(day / 7);
+      if (nthSat === 2 || nthSat === 4) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 function resolveDayType(dateStr, dayClassifications) {
   if (dayClassifications && dayClassifications[dateStr]) {
     return dayClassifications[dateStr];
   }
-  try {
-    const parts = dateStr.split("-");
-    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    const dow = d.getDay();
-    if (dow === 0) return "holiday";
-    if (dow === 6) return "partial";
-  } catch (_) {}
+  if (isDefaultHolidayDate(dateStr)) return "holiday";
   return "workday";
 }
 
@@ -325,8 +320,10 @@ function matchesDayType(targetDayType, filter) {
   return true;
 }
 
-function matchesRecurrencePattern(anchorDate, frequency, targetDate) {
+function matchesRecurrencePattern(anchorDate, frequency, targetDate, dayType) {
   if (frequency === "daily") return true;
+  if (frequency === "weekday") return dayType !== "holiday";
+  if (frequency === "holiday") return dayType === "holiday";
   try {
     if (frequency === "weekly") {
       const targetDay = new Date(`${targetDate}T00:00:00`).getDay();
@@ -347,28 +344,29 @@ function matchesRecurrencePattern(anchorDate, frequency, targetDate) {
   return false;
 }
 
-function isEventForDate(ev, targetDate) {
+function isEventForDate(ev, targetDate, dayType) {
   if (!ev || !targetDate) return false;
-  if (!ev.date || ev.date === targetDate) return true;
-  if (!ev.repeat || ev.repeat === "none") return ev.date === targetDate;
-  return matchesRecurrencePattern(ev.date, ev.repeat, targetDate);
+  if (!ev.repeat || ev.repeat === "none") return !ev.date || ev.date === targetDate;
+  if (ev.date && targetDate < ev.date) return false;
+  return matchesRecurrencePattern(ev.date, ev.repeat, targetDate, dayType);
 }
 
-function isTaskScheduledOnDate(task, dateStr) {
+function isTaskScheduledOnDate(task, dateStr, dayType) {
   if (task.status === "inventory" || task.status === "archived") return false;
   if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
 
   const taskSdt = task.sdt || "";
   const taskDate = taskSdt.split(" ")[0] || taskSdt.split("T")[0];
-  if (taskDate === dateStr) return true;
 
   if (task.repeat && task.repeat !== "none") {
     const startAnchor = taskDate || task.effectiveFrom;
     if (startAnchor && dateStr < startAnchor) return false;
-    return matchesRecurrencePattern(startAnchor, task.repeat, dateStr);
+    return matchesRecurrencePattern(startAnchor, task.repeat, dateStr, dayType);
   }
 
-  return isReminderForDate(task.reminder, dateStr);
+  if (taskDate === dateStr) return true;
+
+  return isReminderForDate(task.reminder, dateStr, dayType);
 }
 
 const WEEKLY_CADENCE_DAYS = {
@@ -505,10 +503,10 @@ function collectReminderItemsForRange(payload, startDateStr, endDateStr) {
 
     // 1. Tasks & Reminders (all reminders marked Urgent; dual Start + End alerts if start & end times exist)
     for (const task of liveTasks) {
-      if (!isTaskScheduledOnDate(task, dateStr)) continue;
+      if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
       if (isTaskCompletedOnDate(task, dateStr) || isTaskSkippedOnDate(task, dateStr)) continue;
 
-      const remMatch = isReminderForDate(task.reminder, dateStr);
+      const remMatch = isReminderForDate(task.reminder, dateStr, dayType);
       const isReminder = Boolean((task.reminder && task.reminder.enabled) || task.itemType === "reminder");
       const startTimeStr = (remMatch && task.reminder && task.reminder.time) || extractTimePart(task.sdt) || "09:00";
       const dueDate = buildLocalDate(dateStr, startTimeStr, 9);
@@ -607,7 +605,7 @@ function collectReminderItemsForRange(payload, startDateStr, endDateStr) {
     // 3. Day Events (with repeat frequency)
     for (const ev of dayEvents) {
       if (!isDateInEffectiveRange(dateStr, ev.effectiveFrom, ev.effectiveUntil)) continue;
-      if (!isEventForDate(ev, dateStr)) continue;
+      if (!isEventForDate(ev, dateStr, dayType)) continue;
 
       const dueDate = buildLocalDate(dateStr, ev.time || "09:00", 9);
       const key = `event:${ev.id}:${dateStr}`;

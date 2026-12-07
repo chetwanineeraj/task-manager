@@ -1,47 +1,86 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayType } from '../../types';
-import { Calendar, Check, ShieldCheck, Sun, RotateCcw } from 'lucide-react';
+import { getDaysInMonth, getTodayDateStr, isDefaultHolidayDate, resolveDayType } from '../../utils/dateUtils';
+import { Calendar, Check, ChevronLeft, ChevronRight, ShieldCheck, Sun } from 'lucide-react';
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
 
 export const CalendarBuildView: React.FC = () => {
   const { dayClassifications, setDayClassification } = usePlanner();
 
-  const [selectedMonth, setSelectedMonth] = useState<string>('2027-01'); // Jan 27 default matching wireframe
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
-  const [chosenType, setChosenType] = useState<DayType>('holiday');
+  const [lastClickedDate, setLastClickedDate] = useState<string | null>(null);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string>('');
 
-  // Jan 2027 days: Jan 1 2027 was a Friday
-  // Days in month = 31
-  const daysInJan = 31;
-  const startDayOfWeek = 4; // Friday (0 = Mon, 1 = Tue, 2 = Wed, 3 = Thu, 4 = Fri, 5 = Sat, 6 = Sun)
+  const { year, monthZeroIndexed, daysInMonth, startDayOfWeek, monthLabel } = useMemo(() => {
+    const [yStr, mStr] = selectedMonth.split('-');
+    const y = parseInt(yStr, 10) || new Date().getFullYear();
+    const mZero = Math.max(0, Math.min(11, (parseInt(mStr, 10) || 1) - 1));
+    const days = getDaysInMonth(y, mZero);
+    const firstDow = new Date(y, mZero, 1).getDay(); // 0=Sun..6=Sat
+    const monStartOffset = (firstDow + 6) % 7; // 0=Mon..6=Sun
+    return {
+      year: y,
+      monthZeroIndexed: mZero,
+      daysInMonth: days,
+      startDayOfWeek: monStartOffset,
+      monthLabel: `${MONTH_NAMES[mZero]} ${y}`
+    };
+  }, [selectedMonth]);
 
-  const toggleDateSelection = (dateStr: string) => {
+  const monthDateStrings = useMemo(() => {
+    const mm = String(monthZeroIndexed + 1).padStart(2, '0');
+    return Array.from({ length: daysInMonth }, (_, i) => `${year}-${mm}-${String(i + 1).padStart(2, '0')}`);
+  }, [year, monthZeroIndexed, daysInMonth]);
+
+  const stepMonth = (delta: number) => {
+    const d = new Date(year, monthZeroIndexed + delta, 1);
+    const next = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    setSelectedMonth(next);
+    setSelectedDates([]);
+    setLastClickedDate(null);
+  };
+
+  const toggleDateSelection = (dateStr: string, shiftKey: boolean) => {
+    if (shiftKey && lastClickedDate && lastClickedDate.slice(0, 7) === selectedMonth) {
+      const startIdx = monthDateStrings.indexOf(lastClickedDate);
+      const endIdx = monthDateStrings.indexOf(dateStr);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const range = monthDateStrings.slice(lo, hi + 1);
+        setSelectedDates(prev => Array.from(new Set([...prev, ...range])));
+        setLastClickedDate(dateStr);
+        return;
+      }
+    }
+
     setSelectedDates(prev =>
       prev.includes(dateStr) ? prev.filter(d => d !== dateStr) : [...prev, dateStr]
     );
+    setLastClickedDate(dateStr);
   };
 
-  const handleConfirmAndSave = () => {
+  const applyTypeToSelected = (type: DayType) => {
     if (selectedDates.length === 0) return;
-    setDayClassification(selectedDates, chosenType);
+    setDayClassification(selectedDates, type);
     setSaveSuccessMessage(
-      `Successfully labeled ${selectedDates.length} date(s) as [${chosenType.toUpperCase()}].`
+      `Updated ${selectedDates.length} date(s) to [${type.toUpperCase()}]. Repeating weekday/holiday tasks & budget updated.`
     );
     setSelectedDates([]);
-    setTimeout(() => setSaveSuccessMessage(''), 4000);
+    window.setTimeout(() => setSaveSuccessMessage(''), 4000);
   };
 
-  // User requested: "random days are marked holidays whereas it should be sunday only and edit option for others"
-  const setSundaysAsHolidaysOnly = () => {
+  const applyDefaultSundaysAnd2nd4thSaturdays = () => {
     const holidays: string[] = [];
     const workdays: string[] = [];
 
-    for (let day = 1; day <= daysInJan; day++) {
-      const d = new Date(2027, 0, day);
-      const dStr = `2027-01-${String(day).padStart(2, '0')}`;
-      if (d.getDay() === 0) {
-        // Sunday
+    for (const dStr of monthDateStrings) {
+      if (isDefaultHolidayDate(dStr)) {
         holidays.push(dStr);
       } else {
         workdays.push(dStr);
@@ -51,14 +90,15 @@ export const CalendarBuildView: React.FC = () => {
     setDayClassification(holidays, 'holiday');
     setDayClassification(workdays, 'workday');
     setSelectedDates([]);
-    setSaveSuccessMessage('Updated Jan 2027: Sundays only marked as Holidays [H]. All Mon-Sat dates set to Workdays [W].');
-    setTimeout(() => setSaveSuccessMessage(''), 4500);
+    setSaveSuccessMessage(
+      `Applied default holidays for ${monthLabel}: All Sundays + 2nd & 4th Saturdays marked as Holiday [H].`
+    );
+    window.setTimeout(() => setSaveSuccessMessage(''), 4500);
   };
 
-  // Direct single-click cycle to edit any individual date
   const cycleDayTypeForDate = (e: React.MouseEvent, dateStr: string) => {
     e.stopPropagation();
-    const current = dayClassifications[dateStr] || 'workday';
+    const current = resolveDayType(dateStr, dayClassifications);
     const next: DayType = current === 'workday' ? 'holiday' : current === 'holiday' ? 'partial' : 'workday';
     setDayClassification([dateStr], next);
   };
@@ -71,218 +111,188 @@ export const CalendarBuildView: React.FC = () => {
           <div className="flex items-center space-x-2">
             <Calendar className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
             <h2 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              Month View (Build) — Define Day Types & Holidays
+              Month View (Build) — Define Day Types &amp; Holidays
             </h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            FR-6: Interactive calendar for Workday [W], Holiday [H], and Partial Day [P] visual tagging
+            Sundays &amp; 2nd/4th Saturdays default to Holiday [H]. Click or Shift+Click multiple dates to bulk-mark Holidays or Workdays.
           </p>
         </div>
 
-        <div className="flex items-center space-x-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm font-mono text-xs">
-          <span className="text-slate-500 font-semibold">MONTH:</span>
-          <select
-            value={selectedMonth}
-            onChange={e => setSelectedMonth(e.target.value)}
-            className="bg-transparent font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none cursor-pointer"
+        <div className="flex items-center space-x-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm font-mono text-xs">
+          <button
+            type="button"
+            onClick={() => stepMonth(-1)}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+            title="Previous Month"
           >
-            <option value="2027-01">Jan. 27</option>
-            <option value="2026-11">Nov. 26</option>
-            <option value="2026-12">Dec. 26</option>
-          </select>
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <input
+            type="month"
+            value={selectedMonth}
+            onChange={e => {
+              if (e.target.value) {
+                setSelectedMonth(e.target.value);
+                setSelectedDates([]);
+                setLastClickedDate(null);
+              }
+            }}
+            className="bg-transparent font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => stepMonth(1)}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+            title="Next Month"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* Main Builder Card matching Wireframe 6 */}
+      {/* Main Builder Card */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-md overflow-hidden font-mono text-xs">
-        {/* Banner with One-Click Sunday Holidays Button */}
-        <div className="bg-slate-50 dark:bg-slate-800/80 px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-bold text-slate-800 dark:text-slate-200">
-            MONTH VIEW (BUILD) — DEFINE DAY TYPES & HOLIDAYS [ Jan. 27 ]
+        {/* Top Action Bar */}
+        <div className="bg-slate-50 dark:bg-slate-800/80 px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-slate-800 dark:text-slate-200 uppercase">
+            {monthLabel} &bull; Day Type Builder
           </span>
-          <div className="flex items-center space-x-2 font-sans">
+          <div className="flex flex-wrap items-center gap-2 font-sans">
             <button
-              onClick={setSundaysAsHolidaysOnly}
+              type="button"
+              onClick={applyDefaultSundaysAnd2nd4thSaturdays}
               className="flex items-center space-x-1 px-2.5 py-1 text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors"
-              title="Set Sundays as holidays and all other days as workdays"
+              title="Reset month so all Sundays and 2nd & 4th Saturdays are Holidays and all other days are Workdays"
             >
               <Sun className="w-3.5 h-3.5 text-amber-500" />
-              <span>Set Sundays Only as Holidays</span>
+              <span>Default Holidays (Sun + 2nd/4th Sat)</span>
             </button>
             <button
+              type="button"
+              onClick={() => setSelectedDates(monthDateStrings.filter(d => resolveDayType(d, dayClassifications) !== 'holiday'))}
+              className="px-2 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded border border-slate-200 dark:border-slate-700"
+            >
+              Select Workdays
+            </button>
+            <button
+              type="button"
               onClick={() => setSelectedDates([])}
               className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1"
             >
-              Clear Selection
+              Clear ({selectedDates.length})
             </button>
           </div>
         </div>
 
-        <div className="p-6 space-y-6">
-          {/* SECTION 1: Interactive Monthly Calendar Grid */}
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <span className="font-bold text-slate-800 dark:text-slate-200">
-                Monthly Calendar Grid &bull; Click cell to select &bull; Click [W]/[H]/[P] badge to directly cycle type
+        <div className="p-5 sm:p-6 space-y-5">
+          {/* Multi-select Bulk Actions Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/70 p-3 rounded-lg border border-slate-200 dark:border-slate-800 font-sans">
+            <div className="text-xs text-slate-700 dark:text-slate-300">
+              <span className="font-semibold">Selected:</span>{' '}
+              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                {selectedDates.length} date(s)
               </span>
-              <span className="text-[11px] text-slate-500 font-sans">
-                Sundays default to [H] Holiday
+              <span className="text-[11px] text-slate-500 ml-2">
+                (Click dates or Shift+Click a range to select multiple at once)
               </span>
             </div>
-
-            {/* 7-Day Grid */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <div className="grid grid-cols-7 bg-slate-100 dark:bg-slate-800 text-center font-bold text-slate-600 dark:text-slate-300 py-2 border-b border-slate-200 dark:border-slate-800">
-                <span>Mon</span>
-                <span>Tue</span>
-                <span>Wed</span>
-                <span>Thu</span>
-                <span>Fri</span>
-                <span>Sat</span>
-                <span className="text-rose-600 dark:text-rose-400">Sun [Holiday]</span>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1 p-2 bg-slate-50/50 dark:bg-slate-900">
-                {/* Empty prefix cells for Friday Jan 1 */}
-                {Array.from({ length: startDayOfWeek }).map((_, i) => (
-                  <div key={'empty-' + i} className="h-16 bg-slate-100/40 dark:bg-slate-800/40 rounded-md border border-transparent" />
-                ))}
-
-                {/* Day Cells 1 to 31 */}
-                {Array.from({ length: daysInJan }).map((_, idx) => {
-                  const dayNum = idx + 1;
-                  const dateStr = `2027-01-${String(dayNum).padStart(2, '0')}`;
-                  const isSelected = selectedDates.includes(dateStr);
-                  const existingType = dayClassifications[dateStr] || (new Date(2027, 0, dayNum).getDay() === 0 ? 'holiday' : 'workday');
-
-                  return (
-                    <div
-                      key={dateStr}
-                      onClick={() => toggleDateSelection(dateStr)}
-                      className={`h-16 p-1.5 rounded-md border text-left flex flex-col justify-between transition-all cursor-pointer relative ${
-                        isSelected
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200 font-bold ring-2 ring-indigo-400'
-                          : existingType === 'holiday'
-                          ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 text-slate-800 dark:text-slate-200 hover:border-rose-400'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 hover:border-slate-400 text-slate-800 dark:text-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-mono ${existingType === 'holiday' ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`}>
-                          {isSelected ? `[${dayNum}]` : dayNum}
-                        </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
-                      </div>
-
-                      {/* Day Type Badge with Direct Click-to-Cycle */}
-                      <button
-                        type="button"
-                        onClick={(e) => cycleDayTypeForDate(e, dateStr)}
-                        title={`Currently [${existingType.toUpperCase()}]. Click to switch type directly.`}
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-sans uppercase font-bold self-start border transition-transform hover:scale-105 ${
-                          existingType === 'workday'
-                            ? 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:border-blue-800'
-                            : existingType === 'holiday'
-                            ? 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-900 dark:text-rose-200 dark:border-rose-800'
-                            : 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900 dark:text-amber-200 dark:border-amber-800'
-                        }`}
-                      >
-                        {existingType === 'workday' ? '[W] Workday' : existingType === 'holiday' ? '[H] Holiday' : '[P] Partial'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Selection Status & Confirm Button */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
-              <div className="text-xs text-slate-700 dark:text-slate-300">
-                <span className="font-bold">Multi-Selected Dates:</span>{' '}
-                {selectedDates.length === 0 ? (
-                  <span className="italic text-slate-400">None selected (Click any cell or click badge directly)</span>
-                ) : (
-                  <span>
-                    Jan {selectedDates.map(d => parseInt(d.split('-')[2])).sort((a, b) => a - b).join(', ')} ({selectedDates.length} selected)
-                  </span>
-                )}
-              </div>
-
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={handleConfirmAndSave}
+                type="button"
                 disabled={selectedDates.length === 0}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg shadow-sm transition-all font-sans"
+                onClick={() => applyTypeToSelected('holiday')}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white shadow-sm transition-colors"
               >
-                [ Apply & Save Type to Selected ]
+                Mark Selected Holiday [H]
+              </button>
+              <button
+                type="button"
+                disabled={selectedDates.length === 0}
+                onClick={() => applyTypeToSelected('workday')}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white shadow-sm transition-colors"
+              >
+                Mark Selected Workday [W]
+              </button>
+              <button
+                type="button"
+                disabled={selectedDates.length === 0}
+                onClick={() => applyTypeToSelected('partial')}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white shadow-sm transition-colors"
+              >
+                Mark Partial [P]
               </button>
             </div>
-
-            {saveSuccessMessage && (
-              <div className="mt-2 p-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 rounded border border-emerald-300 text-xs font-sans font-semibold">
-                {saveSuccessMessage}
-              </div>
-            )}
           </div>
 
-          {/* SECTION 2: Define Selected Day(s) with Type */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <span className="font-bold text-slate-800 dark:text-slate-200 block">
-              Tag Selected Date(s) As:
-            </span>
-
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="flex items-center space-x-2 cursor-pointer font-sans text-xs">
-                <input
-                  type="radio"
-                  name="dayTypeChoice"
-                  value="workday"
-                  checked={chosenType === 'workday'}
-                  onChange={() => setChosenType('workday')}
-                  className="text-blue-600 focus:ring-blue-500"
-                />
-                <span className="font-medium text-slate-800 dark:text-slate-200">Workday [W] (Standard working day)</span>
-              </label>
-
-              <label className="flex items-center space-x-2 cursor-pointer font-sans text-xs">
-                <input
-                  type="radio"
-                  name="dayTypeChoice"
-                  value="holiday"
-                  checked={chosenType === 'holiday'}
-                  onChange={() => setChosenType('holiday')}
-                  className="text-rose-600 focus:ring-rose-500"
-                />
-                <span className="font-bold text-rose-700 dark:text-rose-300">Holiday [H] (Off-day / Sunday holiday)</span>
-              </label>
-
-              <label className="flex items-center space-x-2 cursor-pointer font-sans text-xs">
-                <input
-                  type="radio"
-                  name="dayTypeChoice"
-                  value="partial"
-                  checked={chosenType === 'partial'}
-                  onChange={() => setChosenType('partial')}
-                  className="text-amber-600 focus:ring-amber-500"
-                />
-                <span className="font-medium text-amber-700 dark:text-amber-300">Partial Day [P] (Half-day / partial working)</span>
-              </label>
+          {saveSuccessMessage && (
+            <div className="flex items-center space-x-2 p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-sans font-semibold">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>{saveSuccessMessage}</span>
             </div>
-          </div>
+          )}
 
-          {/* SECTION 3: Task Eligibility Filter Rule & Policy Signed Off (FR-6.3) */}
-          <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 font-sans text-xs space-y-2">
-            <div className="flex items-center space-x-2 font-bold text-blue-900 dark:text-blue-200">
-              <ShieldCheck className="w-4 h-4 text-blue-600" />
-              <span>FR-6.3 Display-Only & Eligibility Rule (No Capacity Math)</span>
+          {/* 7-Day Grid */}
+          <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <div className="grid grid-cols-7 bg-slate-100 dark:bg-slate-800 text-center font-bold text-slate-600 dark:text-slate-300 py-2 border-b border-slate-200 dark:border-slate-800">
+              <span>Mon</span>
+              <span>Tue</span>
+              <span>Wed</span>
+              <span>Thu</span>
+              <span>Fri</span>
+              <span>Sat <span className="text-[10px] text-rose-500">(2nd/4th H)</span></span>
+              <span className="text-rose-600 dark:text-rose-400">Sun [Holiday]</span>
             </div>
-            <p className="text-slate-600 dark:text-slate-300">
-              Tasks tagged <strong className="text-slate-800 dark:text-slate-100">[Workday]</strong>,{' '}
-              <strong className="text-slate-800 dark:text-slate-100">[Holiday]</strong>, or{' '}
-              <strong className="text-slate-800 dark:text-slate-100">[Both]</strong> surface only on matching day types.
-            </p>
-            <p className="text-slate-500 dark:text-slate-400 text-[11px]">
-              &bull; <strong>Signed-Off Policy (Section 1.2):</strong> Day types do <em>NOT</em> trigger automated capacity deductions or mathematical adjustments in monthly time budgets (Month View #2).
-            </p>
+
+            <div className="grid grid-cols-7 gap-1 p-2 bg-slate-50/50 dark:bg-slate-900">
+              {Array.from({ length: startDayOfWeek }).map((_, i) => (
+                <div key={'empty-' + i} className="h-16 bg-slate-100/40 dark:bg-slate-800/40 rounded-md border border-transparent" />
+              ))}
+
+              {monthDateStrings.map((dateStr, idx) => {
+                const dayNum = idx + 1;
+                const isSelected = selectedDates.includes(dateStr);
+                const existingType = resolveDayType(dateStr, dayClassifications);
+
+                return (
+                  <div
+                    key={dateStr}
+                    onClick={e => toggleDateSelection(dateStr, e.shiftKey)}
+                    className={`h-16 p-1.5 rounded-md border text-left flex flex-col justify-between transition-all cursor-pointer relative select-none ${
+                      isSelected
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200 font-bold ring-2 ring-indigo-400'
+                        : existingType === 'holiday'
+                        ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 text-slate-800 dark:text-slate-200 hover:border-rose-400'
+                        : existingType === 'partial'
+                        ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 text-slate-800 dark:text-slate-200 hover:border-amber-400'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 hover:border-slate-400 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-mono ${existingType === 'holiday' ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`}>
+                        {isSelected ? `[${dayNum}]` : dayNum}
+                      </span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={e => cycleDayTypeForDate(e, dateStr)}
+                      title={`Currently [${existingType.toUpperCase()}]. Click to cycle directly.`}
+                      className={`text-[9px] px-1.5 py-0.5 rounded font-sans uppercase font-bold self-start border transition-transform hover:scale-105 ${
+                        existingType === 'workday'
+                          ? 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900 dark:text-blue-200 dark:border-blue-800'
+                          : existingType === 'holiday'
+                          ? 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-900 dark:text-rose-200 dark:border-rose-800'
+                          : 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900 dark:text-amber-200 dark:border-amber-800'
+                      }`}
+                    >
+                      {existingType === 'workday' ? '[W] Workday' : existingType === 'holiday' ? '[H] Holiday' : '[P] Partial'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

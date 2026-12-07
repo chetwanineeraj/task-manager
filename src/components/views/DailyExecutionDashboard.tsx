@@ -125,9 +125,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   const liveTodayStr = getTodayDateStr();
   const liveTodayDayType = resolveDayType(liveTodayStr, dayClassifications);
 
-  // Filter day events for today (including recurring events: daily, weekly, monthly, yearly)
+  // Filter day events for today (including recurring events: daily, weekday, holiday, weekly, monthly, yearly)
   const todayEvents = dayEvents.filter(
-    e => !e.isPastSnapshot && (isEventForDate(e, liveTodayStr) || isEventForDate(e, currentDate))
+    e =>
+      !e.isPastSnapshot &&
+      (isEventForDate(e, liveTodayStr, liveTodayDayType) || isEventForDate(e, currentDate, dayClassifications))
   );
 
   const formatIsoStamp = (iso?: string) => {
@@ -171,7 +173,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     if (t.isPastSnapshot || t.status === 'completed' || t.status === 'skipped' || t.status === 'archived') return false;
     if (isTaskCompletedOnDate(t, liveTodayStr) || isTaskSkippedOnDate(t, liveTodayStr)) return false;
     if (t.itemType === 'reminder') return true;
-    return isReminderForDate(t.reminder, liveTodayStr) || isReminderForDate(t.reminder, currentDate);
+    return isReminderForDate(t.reminder, liveTodayStr, liveTodayDayType) || isReminderForDate(t.reminder, currentDate, dayClassifications);
   }).sort((a, b) => parseTimeToMinutes(a.reminder?.time || '15:45') - parseTimeToMinutes(b.reminder?.time || '15:45'));
 
   // Unified schedule: Day Events & Routines merged and sorted chronologically

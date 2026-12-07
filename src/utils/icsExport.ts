@@ -123,10 +123,10 @@ export function generateScheduleIcs({
 
     // 1. Scheduled Tasks & Reminders
     for (const task of liveTasks) {
-      if (!isTaskScheduledOnDate(task, dateStr)) continue;
+      if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
       if (isTaskCompletedOnDate(task, dateStr) || isTaskSkippedOnDate(task, dateStr)) continue;
 
-      const reminderMatch = isReminderForDate(task.reminder, dateStr);
+      const reminderMatch = isReminderForDate(task.reminder, dateStr, dayType);
       const timeStr =
         (reminderMatch && task.reminder?.time) || extractTimePart(task.sdt) || '09:00';
       const parsedMins = parseTimeToMinutes(timeStr);
@@ -165,7 +165,7 @@ export function generateScheduleIcs({
     // 3. Day Events
     for (const ev of dayEvents) {
       if (!isDateInEffectiveRange(dateStr, ev.effectiveFrom, ev.effectiveUntil)) continue;
-      if (!isEventForDate(ev, dateStr)) continue;
+      if (!isEventForDate(ev, dateStr, dayType)) continue;
 
       const parsedMins = parseTimeToMinutes(ev.time || '09:00');
       const startMinutes = parsedMins < 9999 ? parsedMins : 9 * 60;

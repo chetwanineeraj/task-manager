@@ -171,6 +171,25 @@ export function matchesDayType(targetDayType: DayType, filter: DayTypeFilter): b
   return true;
 }
 
+export function isDefaultHolidayDate(dateStr: string): boolean {
+  try {
+    const parts = dateStr.split('-');
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    const d = new Date(year, month, day);
+    const dow = d.getDay();
+    if (dow === 0) return true; // All Sundays
+    if (dow === 6) {
+      const nthSaturday = Math.ceil(day / 7);
+      if (nthSaturday === 2 || nthSaturday === 4) return true; // 2nd & 4th Saturdays
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export function resolveDayType(
   dateStr: string,
   dayClassifications: Record<string, DayType>
@@ -178,14 +197,8 @@ export function resolveDayType(
   if (dayClassifications[dateStr]) {
     return dayClassifications[dateStr];
   }
-  try {
-    const parts = dateStr.split('-');
-    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    const dow = d.getDay();
-    if (dow === 0) return 'holiday';
-    if (dow === 6) return 'partial';
-  } catch {
-    // fallback to workday
+  if (isDefaultHolidayDate(dateStr)) {
+    return 'holiday';
   }
   return 'workday';
 }
@@ -222,12 +235,27 @@ export function formatMinutesToHours(minutes: number): string {
   return hours.endsWith('.0') ? `${Math.floor(minutes / 60)}h` : `${hours}h`;
 }
 
+function resolveOptionalDayType(
+  dateStr: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
+): DayType {
+  if (typeof dayTypeOrMap === 'string') return dayTypeOrMap;
+  return resolveDayType(dateStr, dayTypeOrMap || {});
+}
+
 function matchesRecurrencePattern(
   anchorDate: string | undefined,
-  frequency: 'daily' | 'weekly' | 'monthly' | 'yearly',
-  targetDate: string
+  frequency: 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly',
+  targetDate: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
 ): boolean {
   if (frequency === 'daily') return true;
+  if (frequency === 'weekday') {
+    return resolveOptionalDayType(targetDate, dayTypeOrMap) !== 'holiday';
+  }
+  if (frequency === 'holiday') {
+    return resolveOptionalDayType(targetDate, dayTypeOrMap) === 'holiday';
+  }
   try {
     if (frequency === 'weekly') {
       const targetDay = new Date(targetDate + 'T00:00:00').getDay();
@@ -250,19 +278,30 @@ function matchesRecurrencePattern(
   return false;
 }
 
-export function isReminderForDate(reminder?: ReminderConfig, targetDate?: string): boolean {
+export function isReminderForDate(
+  reminder?: ReminderConfig,
+  targetDate?: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
+): boolean {
   if (!reminder || !reminder.enabled || !targetDate) return false;
   if (reminder.date && targetDate < reminder.date) return false;
-  if (!reminder.date || reminder.date === targetDate) return true;
-  if (reminder.frequency === 'once') return false;
-  return matchesRecurrencePattern(reminder.date, reminder.frequency, targetDate);
+  if (reminder.frequency === 'once') {
+    return !reminder.date || reminder.date === targetDate;
+  }
+  return matchesRecurrencePattern(reminder.date, reminder.frequency, targetDate, dayTypeOrMap);
 }
 
-export function isEventForDate(event: DayEvent, targetDate: string): boolean {
+export function isEventForDate(
+  event: DayEvent,
+  targetDate: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
+): boolean {
   if (!event || !targetDate) return false;
-  if (!event.date || event.date === targetDate) return true;
-  if (!event.repeat || event.repeat === 'none') return event.date === targetDate;
-  return matchesRecurrencePattern(event.date, event.repeat, targetDate);
+  if (!event.repeat || event.repeat === 'none') {
+    return !event.date || event.date === targetDate;
+  }
+  if (event.date && targetDate < event.date) return false;
+  return matchesRecurrencePattern(event.date, event.repeat, targetDate, dayTypeOrMap);
 }
 
 export function isTaskRepeating(task: Pick<Task, 'repeat' | 'reminder'>): boolean {
@@ -285,24 +324,33 @@ export function isTaskSkippedOnDate(task: Task, dateStr: string): boolean {
   return task.status === 'skipped';
 }
 
-export function isTaskScheduledOnDate(task: Task, dateStr: string): boolean {
+export function isTaskScheduledOnDate(
+  task: Task,
+  dateStr: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
+): boolean {
   if (task.status === 'inventory' || task.status === 'archived') return false;
   if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
 
   const taskSdt = task.sdt || '';
   const taskDate = taskSdt.split(' ')[0] || taskSdt.split('T')[0];
-  if (taskDate === dateStr) return true;
 
   if (task.repeat && task.repeat !== 'none') {
     const startAnchor = taskDate || task.effectiveFrom;
     if (startAnchor && dateStr < startAnchor) return false;
-    return matchesRecurrencePattern(startAnchor, task.repeat, dateStr);
+    return matchesRecurrencePattern(startAnchor, task.repeat, dateStr, dayTypeOrMap);
   }
 
-  return isReminderForDate(task.reminder, dateStr);
+  if (taskDate === dateStr) return true;
+
+  return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
 }
 
-export function getTaskDurationOnDate(task: Task, dateStr: string): number {
+export function getTaskDurationOnDate(
+  task: Task,
+  dateStr: string,
+  dayTypeOrMap?: DayType | Record<string, DayType>
+): number {
   const taskSdt = task.sdt || '';
   const taskDate = taskSdt.split(' ')[0] || taskSdt.split('T')[0];
   const isDirectDate = taskDate === dateStr;
@@ -315,7 +363,7 @@ export function getTaskDurationOnDate(task: Task, dateStr: string): number {
     return 0;
   }
 
-  if (isReminderForDate(task.reminder, dateStr) && task.reminder?.durationMinutes > 0) {
+  if (isReminderForDate(task.reminder, dateStr, dayTypeOrMap) && task.reminder?.durationMinutes > 0) {
     return task.reminder.durationMinutes;
   }
   return 0;

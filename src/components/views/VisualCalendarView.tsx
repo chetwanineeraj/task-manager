@@ -116,13 +116,15 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
 
   // Helper to get tasks for a date (scheduled date, task recurrence, or active reminders)
   const getTasksForDate = (dateStr: string) => {
-    return tasks.filter(t => isTaskScheduledOnDate(t, dateStr));
+    const dayType = getDayType(dateStr);
+    return tasks.filter(t => isTaskScheduledOnDate(t, dateStr, dayType));
   };
 
-  // Helper to get day events for a date (including repeating events: daily, weekly, monthly, yearly)
+  // Helper to get day events for a date (including repeating events: daily, weekday, holiday, weekly, monthly, yearly)
   const getDayEventsForDate = (dateStr: string) => {
+    const dayType = getDayType(dateStr);
     return dayEvents.filter(
-      e => isDateInEffectiveRange(dateStr, e.effectiveFrom, e.effectiveUntil) && isEventForDate(e, dateStr)
+      e => isDateInEffectiveRange(dateStr, e.effectiveFrom, e.effectiveUntil) && isEventForDate(e, dateStr, dayType)
     );
   };
 
