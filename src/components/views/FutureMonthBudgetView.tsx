@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import {
   calculateCalendarBudgetForRange,
+  calculateShadowBudgetForRange,
   CalendarBudgetSlice,
   formatMinutesAsHours,
   formatMinutesDuration,
-  getMonthBudgetPartitions
+  getMonthBudgetPartitions,
+  ShadowBudgetSummary
 } from '../../utils/budgetUtils';
 import {
   PieChart,
@@ -187,8 +189,8 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
     passedSlice ||
     remainingSlice!;
 
-  const shadowSlice = useMemo<CalendarBudgetSlice>(() => {
-    return calculateCalendarBudgetForRange({
+  const shadowBudget = useMemo<ShadowBudgetSummary>(() => {
+    return calculateShadowBudgetForRange({
       year: selectedYear,
       monthZeroIndexed: selectedMonth,
       startDay: activeSlice.startDay,
@@ -198,14 +200,17 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
       routines,
       dayEvents,
       dayClassifications,
-      includeInventory: activeMode === 'remaining',
-      mode: 'shadow_only'
+      regularTotalCapacityMinutes: activeSlice.totalCapacityMinutes,
+      regularTotalAllocatedMinutes: activeSlice.totalAllocatedMinutes,
+      includeOverflow: activeMode === 'remaining'
     });
   }, [
     selectedYear,
     selectedMonth,
     activeSlice.startDay,
     activeSlice.endDay,
+    activeSlice.totalCapacityMinutes,
+    activeSlice.totalAllocatedMinutes,
     goals,
     tasks,
     routines,
@@ -760,37 +765,68 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
               Shadow Time Availability &amp; Budgeting ({activeRangeText})
             </h3>
             <p className="text-[11px] text-violet-700/80 dark:text-violet-300/80">
-              Tracked separately using the same {formatMinutesAsHours(shadowSlice.totalCapacityMinutes)} capacity (Regular budget above includes both Regular + Shadow).
+              Shadow Capacity equals time allotted to Shadow tasks/routines/events. Shadow Allocated counts overlapping regular tasks
+              {activeMode === 'remaining' ? ' + any regular budget overflow' : ''}.
             </p>
           </div>
-          <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-violet-100 text-violet-800 dark:bg-violet-900/50 dark:text-violet-200">
-            Shadow Free: {formatMinutesDuration(shadowSlice.unallocatedMinutes)}
+          <span
+            className={`text-xs font-mono font-bold px-2.5 py-1 rounded ${
+              shadowBudget.shadowAvailableMinutes < 0
+                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                : 'bg-violet-100 text-violet-800 dark:bg-violet-900/50 dark:text-violet-200'
+            }`}
+          >
+            Shadow Available: {formatMinutesDuration(shadowBudget.shadowAvailableMinutes)}
           </span>
         </div>
 
         <div className="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
-            <div className="text-slate-500 dark:text-slate-400">Shadow Capacity</div>
+            <div className="text-slate-500 dark:text-slate-400">Shadow Capacity (Allotted)</div>
             <div className="text-lg font-extrabold font-mono text-slate-900 dark:text-white mt-0.5">
-              {formatMinutesAsHours(shadowSlice.totalCapacityMinutes)}
+              {formatMinutesDuration(shadowBudget.shadowCapacityMinutes)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Tasks: {formatMinutesDuration(shadowBudget.shadowTaskMinutes)} &bull; Routines: {formatMinutesDuration(shadowBudget.shadowRoutineMinutes)} &bull; Events: {formatMinutesDuration(shadowBudget.shadowEventMinutes)}
             </div>
           </div>
           <div className="p-3 rounded-lg bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-800">
             <div className="text-violet-700 dark:text-violet-300">Shadow Allocated</div>
             <div className="text-lg font-extrabold font-mono text-violet-700 dark:text-violet-300 mt-0.5">
-              {formatMinutesDuration(shadowSlice.totalAllocatedMinutes)}
+              {formatMinutesDuration(shadowBudget.shadowAllocatedMinutes)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Tasks: {formatMinutesDuration(shadowSlice.otherAllocation.taskMinutes + shadowSlice.goalAllocations.reduce((s, g) => s + g.taskMinutes, 0))} &bull; Routines: {formatMinutesDuration(shadowSlice.otherAllocation.routineMinutes + shadowSlice.goalAllocations.reduce((s, g) => s + g.routineMinutes, 0))} &bull; Events: {formatMinutesDuration(shadowSlice.otherAllocation.eventMinutes)}
+              Overlapping Regular: {formatMinutesDuration(shadowBudget.overlappingRegularMinutes)}
+              {activeMode === 'remaining' && ` • Overflow: ${formatMinutesDuration(shadowBudget.regularOverflowMinutes)}`}
             </div>
           </div>
-          <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800">
-            <div className="text-emerald-700 dark:text-emerald-300">Shadow Time Available</div>
-            <div className="text-lg font-extrabold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-              {formatMinutesDuration(shadowSlice.unallocatedMinutes)}
+          <div
+            className={`p-3 rounded-lg border ${
+              shadowBudget.shadowAvailableMinutes < 0
+                ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800'
+            }`}
+          >
+            <div
+              className={
+                shadowBudget.shadowAvailableMinutes < 0
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              }
+            >
+              Shadow Time Available
+            </div>
+            <div
+              className={`text-lg font-extrabold font-mono mt-0.5 ${
+                shadowBudget.shadowAvailableMinutes < 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              {formatMinutesDuration(shadowBudget.shadowAvailableMinutes)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              {formatMinutesAsHours(shadowSlice.unallocatedMinutes)}
+              {formatMinutesAsHours(shadowBudget.shadowAvailableMinutes)}
             </div>
           </div>
         </div>

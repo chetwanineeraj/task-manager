@@ -1,13 +1,16 @@
 import { DayEvent, DayType, Goal, Routine, Task } from '../types';
 import {
+  extractTimePart,
   getDaysInMonth,
   getTaskDurationOnDate,
   getTodayDateStr,
   isDateInEffectiveRange,
   isEventForDate,
+  isReminderForDate,
   isRoutineScheduledOnDate,
   isTaskScheduledOnDate,
   isTaskSkippedOnDate,
+  parseTimeToMinutes,
   resolveDayType
 } from './dateUtils';
 
@@ -290,5 +293,180 @@ export function calculateCalendarBudgetForRange(params: {
     unallocatedMinutes,
     goalAllocations,
     otherAllocation
+  };
+}
+
+export interface ShadowBudgetSummary {
+  shadowCapacityMinutes: number;
+  shadowTaskMinutes: number;
+  shadowRoutineMinutes: number;
+  shadowEventMinutes: number;
+  overlappingRegularMinutes: number;
+  regularOverflowMinutes: number;
+  shadowAllocatedMinutes: number;
+  shadowAvailableMinutes: number;
+}
+
+type TimeInterval = [number, number];
+
+function mergeIntervals(intervals: TimeInterval[]): TimeInterval[] {
+  if (intervals.length === 0) return [];
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  const merged: TimeInterval[] = [sorted[0]];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = sorted[i];
+    if (curr[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], curr[1]);
+    } else {
+      merged.push([curr[0], curr[1]]);
+    }
+  }
+  return merged;
+}
+
+function sumOverlapMinutes(aList: TimeInterval[], bList: TimeInterval[]): number {
+  const a = mergeIntervals(aList);
+  const b = mergeIntervals(bList);
+  let i = 0;
+  let j = 0;
+  let total = 0;
+  while (i < a.length && j < b.length) {
+    const start = Math.max(a[i][0], b[j][0]);
+    const end = Math.min(a[i][1], b[j][1]);
+    if (end > start) total += end - start;
+    if (a[i][1] < b[j][1]) i++;
+    else j++;
+  }
+  return total;
+}
+
+export function calculateShadowBudgetForRange(params: {
+  year: number;
+  monthZeroIndexed: number;
+  startDay: number;
+  endDay: number;
+  goals: Goal[];
+  tasks: Task[];
+  routines: Routine[];
+  dayEvents: DayEvent[];
+  dayClassifications: Record<string, DayType>;
+  regularTotalCapacityMinutes: number;
+  regularTotalAllocatedMinutes: number;
+  includeOverflow: boolean;
+}): ShadowBudgetSummary {
+  const {
+    year,
+    monthZeroIndexed,
+    startDay,
+    endDay,
+    goals,
+    tasks,
+    routines,
+    dayEvents,
+    dayClassifications,
+    regularTotalCapacityMinutes,
+    regularTotalAllocatedMinutes,
+    includeOverflow
+  } = params;
+
+  const daysInMonth = getDaysInMonth(year, monthZeroIndexed);
+  const clampedStart = Math.max(1, startDay);
+  const clampedEnd = Math.min(daysInMonth, endDay);
+
+  let shadowTaskMinutes = 0;
+  let shadowRoutineMinutes = 0;
+  let shadowEventMinutes = 0;
+  let overlappingRegularMinutes = 0;
+
+  if (clampedEnd >= clampedStart) {
+    const monthStr = String(monthZeroIndexed + 1).padStart(2, '0');
+    const activeTasks = tasks.filter(t => t.status !== 'archived');
+
+    for (let day = clampedStart; day <= clampedEnd; day++) {
+      const dateStr = `${year}-${monthStr}-${String(day).padStart(2, '0')}`;
+      const dayType = resolveDayType(dateStr, dayClassifications);
+      const shadowIntervals: TimeInterval[] = [];
+      const regularIntervals: TimeInterval[] = [];
+
+      for (const task of activeTasks) {
+        if (isTaskSkippedOnDate(task, dateStr)) continue;
+        if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
+        const duration = getTaskDurationOnDate(task, dateStr, dayType);
+        if (duration <= 0) continue;
+
+        const goal = task.goalId ? goals.find(g => g.id === task.goalId) : undefined;
+        const isShadow = Boolean(task.isShadow || goal?.isShadow);
+        const remMatch = isReminderForDate(task.reminder, dateStr, dayType);
+        const timeStr = (remMatch && task.reminder?.time) || extractTimePart(task.sdt) || '10:00';
+        const parsedStart = parseTimeToMinutes(timeStr);
+        const startMin = parsedStart < 9999 ? Math.max(0, Math.min(1439, parsedStart)) : 600;
+        const endMin = Math.min(1440, startMin + duration);
+
+        if (isShadow) {
+          shadowTaskMinutes += duration;
+          shadowIntervals.push([startMin, endMin]);
+        } else {
+          regularIntervals.push([startMin, endMin]);
+        }
+      }
+
+      for (const routine of routines) {
+        if (routine.defaultDuration <= 0) continue;
+        if (!isRoutineScheduledOnDate(routine, dateStr, dayType)) continue;
+
+        const goal = routine.goalId ? goals.find(g => g.id === routine.goalId) : undefined;
+        const isShadow = Boolean(routine.isShadow || goal?.isShadow);
+        const parsedStart = parseTimeToMinutes(routine.time || '07:00');
+        const startMin = parsedStart < 9999 ? Math.max(0, Math.min(1439, parsedStart)) : 420;
+        const endMin = Math.min(1440, startMin + routine.defaultDuration);
+
+        if (isShadow) {
+          shadowRoutineMinutes += routine.defaultDuration;
+          shadowIntervals.push([startMin, endMin]);
+        } else {
+          regularIntervals.push([startMin, endMin]);
+        }
+      }
+
+      for (const evt of dayEvents) {
+        if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
+        if (evt.duration <= 0) continue;
+        if (!isEventForDate(evt, dateStr, dayType)) continue;
+
+        const parsedStart = parseTimeToMinutes(evt.time || '09:00');
+        const startMin = parsedStart < 9999 ? Math.max(0, Math.min(1439, parsedStart)) : 540;
+        const endMin = Math.min(1440, startMin + evt.duration);
+
+        if (evt.isShadow) {
+          shadowEventMinutes += evt.duration;
+          shadowIntervals.push([startMin, endMin]);
+        } else {
+          regularIntervals.push([startMin, endMin]);
+        }
+      }
+
+      if (shadowIntervals.length > 0 && regularIntervals.length > 0) {
+        overlappingRegularMinutes += sumOverlapMinutes(shadowIntervals, regularIntervals);
+      }
+    }
+  }
+
+  const shadowCapacityMinutes = shadowTaskMinutes + shadowRoutineMinutes + shadowEventMinutes;
+  const regularOverflowMinutes = includeOverflow
+    ? Math.max(0, regularTotalAllocatedMinutes - regularTotalCapacityMinutes)
+    : 0;
+  const shadowAllocatedMinutes = overlappingRegularMinutes + regularOverflowMinutes;
+  const shadowAvailableMinutes = shadowCapacityMinutes - shadowAllocatedMinutes;
+
+  return {
+    shadowCapacityMinutes,
+    shadowTaskMinutes,
+    shadowRoutineMinutes,
+    shadowEventMinutes,
+    overlappingRegularMinutes,
+    regularOverflowMinutes,
+    shadowAllocatedMinutes,
+    shadowAvailableMinutes
   };
 }
