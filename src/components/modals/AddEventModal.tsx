@@ -24,6 +24,7 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
   const [dayTypeLabel, setDayTypeLabel] = useState<DayType>('workday');
   const [repeat, setRepeat] = useState<EventRecurrence>('none');
   const [isShadow, setIsShadow] = useState<boolean>(false);
+  const [autoPush, setAutoPush] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -35,6 +36,7 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
     setDayTypeLabel('workday');
     setRepeat('none');
     setIsShadow(false);
+    setAutoPush(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -48,7 +50,8 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
       duration: Number(duration) || 30,
       dayTypeLabel,
       repeat,
-      isShadow
+      isShadow,
+      autoPush
     });
 
     handleClearForm();
@@ -180,15 +183,26 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
             </p>
           </div>
 
-          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isShadow}
-              onChange={e => setIsShadow(e.target.checked)}
-              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
-            />
-            <span>Shadow Event (allows regular tasks to overlap in this time slot)</span>
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isShadow}
+                onChange={e => setIsShadow(e.target.checked)}
+                className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+              />
+              <span>Shadow Event (allows overlap)</span>
+            </label>
+            <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-semibold text-emerald-800 dark:text-emerald-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoPush}
+                onChange={e => setAutoPush(e.target.checked)}
+                className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Auto Push to Active Window</span>
+            </label>
+          </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

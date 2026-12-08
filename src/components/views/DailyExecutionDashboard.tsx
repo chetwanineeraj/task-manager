@@ -134,6 +134,13 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
       (isEventForDate(e, liveTodayStr, liveTodayDayType) || isEventForDate(e, currentDate, dayClassifications))
   );
 
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const autoPushedEvents = todayEvents.filter(e => {
+    if (!e.autoPush) return false;
+    const evtMins = parseTimeToMinutes(e.time || '00:00');
+    return evtMins >= 9999 || evtMins <= nowMinutes;
+  });
+
   const formatIsoStamp = (iso?: string) => {
     if (!iso) return '--';
     const d = new Date(iso);
@@ -606,14 +613,39 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </div>
             )}
 
-            {/* Simultaneous Concurrent Focus Tasks (Shadow + Regular running together) */}
-            {concurrentFocusTasks.length > 0 && (
+            {/* Simultaneous Concurrent Focus Tasks & Auto-Pushed Events */}
+            {(concurrentFocusTasks.length > 0 || autoPushedEvents.length > 0) && (
               <div className="mt-4 pt-3 border-t border-violet-200 dark:border-violet-800/70 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 font-mono">
-                    ⚡ Simultaneous Focus ({concurrentFocusTasks.length})
+                    ⚡ Simultaneous Focus ({concurrentFocusTasks.length + autoPushedEvents.length})
                   </span>
                 </div>
+                {autoPushedEvents.map(evt => (
+                  <div
+                    key={'focus-evt-' + evt.id}
+                    className="p-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-emerald-200 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
+                          📅 Auto-Push Event
+                        </span>
+                        {evt.isShadow && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-violet-200 text-violet-800 dark:bg-violet-900 dark:text-violet-200">
+                            Shadow
+                          </span>
+                        )}
+                        <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                          {evt.title}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                        {formatTime12Hour(evt.time)} ({evt.duration}m)
+                      </span>
+                    </div>
+                  </div>
+                ))}
                 {concurrentFocusTasks.map(ct => {
                   const ctGoal = goals.find(g => g.id === ct.goalId);
                   const ctIsShadow = Boolean(ct.isShadow || ctGoal?.isShadow);

@@ -25,6 +25,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
   const [countInventoryInBudget, setCountInventoryInBudget] = useState<boolean>(false);
   const [inventoryBudgetMonth, setInventoryBudgetMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
   const [isShadow, setIsShadow] = useState<boolean>(false);
+  const [autoPush, setAutoPush] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
@@ -41,6 +42,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
     setCountInventoryInBudget(false);
     setInventoryBudgetMonth(getTodayDateStr().slice(0, 7));
     setIsShadow(false);
+    setAutoPush(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -61,6 +63,7 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
       completedTasksCount: 0,
       color: type === 'regular' ? '#3b82f6' : '#8b5cf6',
       isShadow,
+      autoPush,
       countInventoryInBudget,
       inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetMonth : undefined
     });
@@ -278,15 +281,26 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
             )}
           </div>
 
-          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isShadow}
-              onChange={e => setIsShadow(e.target.checked)}
-              className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
-            />
-            <span>Shadow Goal (tasks under this goal default to Shadow &amp; count in Shadow Budget)</span>
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-800 dark:text-violet-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isShadow}
+                onChange={e => setIsShadow(e.target.checked)}
+                className="rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+              />
+              <span>Shadow Goal</span>
+            </label>
+            <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-semibold text-emerald-800 dark:text-emerald-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoPush}
+                onChange={e => setAutoPush(e.target.checked)}
+                className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>Auto Push Tasks to Active Window</span>
+            </label>
+          </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

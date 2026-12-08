@@ -36,14 +36,18 @@ import {
 import {
   clampDateTimeToMinDate,
   computeEndDateTime,
+  extractTimePart,
   findNextMatchingDate,
   formatDate,
   getTodayDateStr,
   getYesterdayDateStr,
+  isReminderForDate,
   isTaskCompletedOnDate,
   isTaskRepeating,
+  isTaskScheduledOnDate,
   isTaskSkippedOnDate,
   parseTimeToMinutes,
+  resolveDayType,
   splitEffortIntoTaskDurations
 } from '../utils/dateUtils';
 import { EffectiveRange } from '../types';
@@ -648,13 +652,16 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const linkedGoal = taskData.goalId ? goals.find(g => g.id === taskData.goalId) : undefined;
     const resolvedIsShadow =
       taskData.isShadow !== undefined ? taskData.isShadow : Boolean(linkedGoal?.isShadow);
+    const resolvedAutoPush =
+      taskData.autoPush !== undefined ? taskData.autoPush : Boolean(linkedGoal?.autoPush);
     const resolvedReminder = taskData.reminder?.enabled
-      ? { ...taskData.reminder, isUrgent: true }
+      ? { ...taskData.reminder, isUrgent: true, autoPush: taskData.reminder.autoPush ?? resolvedAutoPush }
       : taskData.reminder;
 
     const newTask: Task = {
       ...taskData,
       isShadow: resolvedIsShadow,
+      autoPush: resolvedAutoPush,
       reminder: resolvedReminder,
       id,
       order: tasks.length + 1,
@@ -670,6 +677,12 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const cleanEdt = newTask.edt?.trim() || `${todayStr} 11:00`;
     newTask.sdt = cleanSdt;
     newTask.edt = cleanEdt;
+
+    const todayDayType = resolveDayType(todayStr, dayClassifications);
+    if ((resolvedAutoPush || resolvedReminder?.autoPush) && isTaskScheduledOnDate(newTask, todayStr, todayDayType)) {
+      newTask.status = 'in_progress';
+      newTask.startedAt = nowIso;
+    }
 
     if (isTaskRepeating(newTask)) {
       const sdtDate = cleanSdt.split(' ')[0] || cleanSdt.split('T')[0] || todayStr;
@@ -1137,9 +1150,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             lastUpdated: nowIso
           };
         }
-        // If the currently displayed focus task was still 'pending' and is on the opposite track
-        // (Shadow vs Regular), lock it into 'in_progress' so both run simultaneously in Focus.
-        if (activeId && t.id === activeId && targetIsShadow !== activeIsShadow) {
+        // If the currently displayed focus task was still 'pending' and either task is Shadow,
+        // lock it into 'in_progress' so multiple Shadow tasks (or Shadow + Regular) run simultaneously.
+        if (activeId && t.id === activeId && (targetIsShadow || activeIsShadow)) {
           return {
             ...t,
             status: 'in_progress' as TaskStatus,
@@ -1788,6 +1801,52 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setOpenGapStartTime(new Date().toISOString());
     }
   }, [currentTask, openGapStartTime]);
+
+  // Auto-Push Engine: automatically push scheduled tasks/reminders with autoPush=true to active window
+  useEffect(() => {
+    const runAutoPush = () => {
+      const now = new Date();
+      const todayDate = formatDate(now);
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const todayType = resolveDayType(todayDate, dayClassifications);
+
+      setTasks(prev => {
+        let changed = false;
+        const nowIso = now.toISOString();
+        const next = prev.map(t => {
+          if (t.isPastSnapshot) return t;
+          if (t.status !== 'pending' && t.status !== 'inventory') return t;
+          if (isTaskCompletedOnDate(t, todayDate) || isTaskSkippedOnDate(t, todayDate)) return t;
+
+          const linkedGoal = t.goalId ? goals.find(g => g.id === t.goalId) : undefined;
+          const hasAutoPush = Boolean(
+            t.autoPush || (t.reminder?.enabled && t.reminder.autoPush) || linkedGoal?.autoPush
+          );
+          if (!hasAutoPush) return t;
+          if (!isTaskScheduledOnDate(t, todayDate, todayType)) return t;
+
+          const remMatch = isReminderForDate(t.reminder, todayDate, todayType);
+          const timeStr = (remMatch && t.reminder?.time) || extractTimePart(t.sdt);
+          const scheduledMins = timeStr ? parseTimeToMinutes(timeStr) : 0;
+          if (scheduledMins < 9999 && scheduledMins > nowMins) return t;
+
+          changed = true;
+          return {
+            ...t,
+            status: 'in_progress' as TaskStatus,
+            pushedToActiveAt: t.pushedToActiveAt || nowIso,
+            startedAt: t.startedAt || nowIso,
+            lastUpdated: nowIso
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    runAutoPush();
+    const timer = window.setInterval(runAutoPush, 30000);
+    return () => window.clearInterval(timer);
+  }, [goals, dayClassifications]);
 
   return (
     <PlannerContext.Provider

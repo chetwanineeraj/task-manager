@@ -24,6 +24,7 @@ export interface Goal {
   color?: string;
   isArchived?: boolean;
   isShadow?: boolean;
+  autoPush?: boolean;
   countInventoryInBudget?: boolean;
   inventoryBudgetMonth?: string; // YYYY-MM
 }
@@ -40,6 +41,7 @@ export interface ReminderConfig {
   durationMinutes: number;
   isShadow?: boolean;
   isUrgent?: boolean;
+  autoPush?: boolean;
 }
 
 export interface EffectiveRange {
@@ -73,6 +75,7 @@ export interface Task extends EffectiveRange {
   reminder: ReminderConfig;
   pushToCalendar: boolean;
   isShadow?: boolean;
+  autoPush?: boolean;
   dayTypeTag: DayTypeFilter;
   status: TaskStatus;
   loggedTimeMinutes: number;
@@ -114,6 +117,7 @@ export interface DayEvent extends EffectiveRange {
   dayTypeLabel: DayType;
   repeat?: EventRecurrence; // Daily, Weekly, Monthly, Yearly, None
   isShadow?: boolean;
+  autoPush?: boolean;
   twoWaySyncToken?: string;
   isExternal?: boolean;
 }
