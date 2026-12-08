@@ -1121,11 +1121,25 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nowIso = new Date().toISOString();
     const targetGoal = target.goalId ? goals.find(g => g.id === target.goalId) : undefined;
     const targetIsShadow = Boolean(target.isShadow || targetGoal?.isShadow);
+    const activeId = currentTask?.id;
+    const activeGoal = currentTask?.goalId ? goals.find(g => g.id === currentTask.goalId) : undefined;
+    const activeIsShadow = Boolean(currentTask?.isShadow || activeGoal?.isShadow);
 
     setTasks(prev =>
       prev.map(t => {
         if (t.isPastSnapshot) return t;
         if (t.id === taskId) {
+          return {
+            ...t,
+            status: 'in_progress' as TaskStatus,
+            pushedToActiveAt: t.pushedToActiveAt || nowIso,
+            startedAt: t.startedAt || nowIso,
+            lastUpdated: nowIso
+          };
+        }
+        // If the currently displayed focus task was still 'pending' and is on the opposite track
+        // (Shadow vs Regular), lock it into 'in_progress' so both run simultaneously in Focus.
+        if (activeId && t.id === activeId && targetIsShadow !== activeIsShadow) {
           return {
             ...t,
             status: 'in_progress' as TaskStatus,
