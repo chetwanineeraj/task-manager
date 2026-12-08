@@ -99,6 +99,7 @@ interface PlannerContextType {
   moveTaskDown: (id: string) => void;
   sortQueueByTime: () => void;
   pushInventoryTaskToQueue: (id: string) => void;
+  promoteTaskToFocus: (id: string) => void;
   
   // Goal Actions
   addGoal: (goal: Omit<Goal, 'id' | 'completionPercentage'>) => Goal;
@@ -136,6 +137,7 @@ interface PlannerContextType {
   inventoryTasks: Task[];
   previousTask: Task | null;
   currentTask: Task | null;
+  concurrentFocusTasks: Task[];
   upNextTask: Task | null;
   nextInQueue: Task[];
   currentDate: string;
@@ -1112,6 +1114,44 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
+  const promoteTaskToFocus = (taskId: string) => {
+    const target = tasks.find(t => !t.isPastSnapshot && t.id === taskId);
+    if (!target) return;
+
+    const nowIso = new Date().toISOString();
+    const targetGoal = target.goalId ? goals.find(g => g.id === target.goalId) : undefined;
+    const targetIsShadow = Boolean(target.isShadow || targetGoal?.isShadow);
+
+    setTasks(prev =>
+      prev.map(t => {
+        if (t.isPastSnapshot) return t;
+        if (t.id === taskId) {
+          return {
+            ...t,
+            status: 'in_progress' as TaskStatus,
+            pushedToActiveAt: t.pushedToActiveAt || nowIso,
+            startedAt: t.startedAt || nowIso,
+            lastUpdated: nowIso
+          };
+        }
+        // Allow simultaneous focus when one is Shadow and the other is Regular.
+        // Only demote an existing in_progress task if it's the same track (both Regular).
+        if (t.status === 'in_progress') {
+          const tGoal = t.goalId ? goals.find(g => g.id === t.goalId) : undefined;
+          const tIsShadow = Boolean(t.isShadow || tGoal?.isShadow);
+          if (!targetIsShadow && !tIsShadow) {
+            return {
+              ...t,
+              status: 'pending' as TaskStatus,
+              lastUpdated: nowIso
+            };
+          }
+        }
+        return t;
+      })
+    );
+  };
+
   // Goal Actions
   const addGoal = (goalData: Omit<Goal, 'id' | 'completionPercentage'>): Goal => {
     const id = 'goal-' + Date.now();
@@ -1681,6 +1721,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pendingCandidates[0] ||
     null;
 
+  const concurrentFocusTasks = activeFocusCandidates.filter(t => t.id !== currentTask?.id);
+
   // Up Next task: first pending task after current task
   const remainingPending = pendingCandidates.filter(t => t.id !== currentTask?.id);
   const upNextTask = remainingPending[0] || null;
@@ -1765,6 +1807,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         moveTaskDown,
         sortQueueByTime,
         pushInventoryTaskToQueue,
+        promoteTaskToFocus,
         addGoal,
         updateGoal,
         deleteGoal,
@@ -1788,6 +1831,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         inventoryTasks,
         previousTask,
         currentTask,
+        concurrentFocusTasks,
         upNextTask,
         nextInQueue,
         currentDate,

@@ -64,6 +64,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     inventoryTasks,
     previousTask,
     currentTask,
+    concurrentFocusTasks,
     upNextTask,
     nextInQueue,
     dayEvents,
@@ -80,6 +81,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     moveTaskDown,
     sortQueueByTime,
     pushInventoryTaskToQueue,
+    promoteTaskToFocus,
     addNote,
     notes,
     gapLogs,
@@ -603,6 +605,76 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                 </button>
               </div>
             )}
+
+            {/* Simultaneous Concurrent Focus Tasks (Shadow + Regular running together) */}
+            {concurrentFocusTasks.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-violet-200 dark:border-violet-800/70 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 font-mono">
+                    ⚡ Simultaneous Focus ({concurrentFocusTasks.length})
+                  </span>
+                </div>
+                {concurrentFocusTasks.map(ct => {
+                  const ctGoal = goals.find(g => g.id === ct.goalId);
+                  const ctIsShadow = Boolean(ct.isShadow || ctGoal?.isShadow);
+                  return (
+                    <div
+                      key={ct.id}
+                      className="p-3 rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded ${
+                              ctIsShadow
+                                ? 'bg-violet-200 text-violet-800 dark:bg-violet-900 dark:text-violet-200'
+                                : 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+                            }`}
+                          >
+                            {ctIsShadow ? 'Shadow' : 'Regular'}
+                          </span>
+                          <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                            {ct.title}
+                          </span>
+                        </div>
+                        {ctGoal && (
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            {ctGoal.name.split('—')[0].trim()}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                        <span>
+                          {formatTime12Hour(ct.sdt)} ({ct.estimatedDuration}m) &bull; Started: {formatIsoStamp(ct.startedAt || ct.pushedToActiveAt)}
+                        </span>
+                        <div className="flex items-center gap-1.5 font-sans">
+                          <button
+                            onClick={() => onPromptCompleteTask(ct)}
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                          >
+                            ✓ Complete
+                          </button>
+                          <button
+                            onClick={() => onEditTask(ct)}
+                            className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => updateTask(ct.id, { status: 'pending' })}
+                            className="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+                            title="Return to queue"
+                          >
+                            Queue
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* 3. Next Task Preview Card (Directly Below Current Focus Window) */}
@@ -626,9 +698,9 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             </div>
             {upNextTask && (
               <button
-                onClick={() => updateTask(upNextTask.id, { status: 'in_progress' })}
+                onClick={() => promoteTaskToFocus(upNextTask.id)}
                 className="text-[11px] font-sans font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center space-x-1"
-                title="Promote directly to active focus"
+                title="Promote to active focus (runs simultaneously if one task is Shadow)"
               >
                 <span>[Promote to Focus]</span>
               </button>
@@ -1002,8 +1074,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       <ArrowDown className="w-3 h-3" />
                     </button>
                     <button
-                      onClick={() => updateTask(task.id, { status: 'in_progress' })}
-                      title="Promote to focus"
+                      onClick={() => promoteTaskToFocus(task.id)}
+                      title="Promote to focus (runs simultaneously if one task is Shadow)"
                       className="p-1 text-slate-400 hover:text-blue-600 ml-0.5"
                     >
                       <Play className="w-3 h-3" />
@@ -1112,6 +1184,14 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                             </div>
                           </div>
                           <div className="flex items-center space-x-1 shrink-0 font-sans">
+                            <button
+                              onClick={() => promoteTaskToFocus(task.id)}
+                              title="Push directly into Active Focus (runs simultaneously with Shadow task)"
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                            >
+                              <Play className="w-2.5 h-2.5" />
+                              <span>Focus</span>
+                            </button>
                             <button
                               onClick={() => pushInventoryTaskToQueue(task.id)}
                               title="Push into Next in Queue"
