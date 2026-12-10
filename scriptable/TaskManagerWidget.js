@@ -1299,30 +1299,19 @@ function buildHomeWidget(summary, family, webAppUrl) {
     emptyI.font = Font.systemFont(10);
     emptyI.textColor = cMuted;
   } else {
-    // Group inventory tasks by Goal so the widget shows variety across goals
+    // Show ONLY top 1 inventory task per Goal/category; once pushed, the next one appears automatically
     const invGroups = new Map();
     for (const inv of summary.inventoryTasks) {
       const gKey = inv.goalId || "__general__";
-      if (!invGroups.has(gKey)) invGroups.set(gKey, []);
-      invGroups.get(gKey).push(inv);
+      if (!invGroups.has(gKey)) invGroups.set(gKey, inv);
     }
 
-    const picked = [];
-    const groupEntries = Array.from(invGroups.entries());
-    let round = 0;
-    while (picked.length < invLimit && round < 5) {
-      let addedInRound = false;
-      for (const [gKey, list] of groupEntries) {
-        if (picked.length >= invLimit) break;
-        if (round < list.length) {
-          const gLabel = gKey === "__general__" ? "Gen" : (summary.goalNameFor(gKey) || "Goal").slice(0, 10);
-          picked.push({ task: list[round], gLabel });
-          addedInRound = true;
-        }
-      }
-      if (!addedInRound) break;
-      round++;
-    }
+    const picked = Array.from(invGroups.entries())
+      .slice(0, isLarge ? 5 : 3)
+      .map(([gKey, task]) => ({
+        task,
+        gLabel: gKey === "__general__" ? "Gen" : (summary.goalNameFor(gKey) || "Goal").slice(0, 10)
+      }));
 
     for (const { task: inv, gLabel } of picked) {
       const row = invBox.addStack();
@@ -1554,15 +1543,16 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
         grpRow.isHeader = true;
         grpRow.height = 30;
         grpRow.backgroundColor = new Color("#1e1b4b");
-        const grpTxt = grpRow.addText(`🎯 ${gTitle} (${items.length})`);
+        const grpTxt = grpRow.addText(`🎯 ${gTitle} (Next 1 of ${items.length})`);
         grpTxt.titleColor = new Color("#c7d2fe");
         grpTxt.titleFont = Font.boldSystemFont(12);
         table.addRow(grpRow);
 
-        for (const inv of items) {
+        const inv = items[0];
+        if (inv) {
           const r = new UITableRow();
           r.height = 50;
-          r.addText(inv.title, `${inv.estimatedDuration}m`);
+          r.addText(inv.title, `${inv.estimatedDuration}m${items.length > 1 ? ` · +${items.length - 1} more in inventory` : ""}`);
           const pushBtn = r.addButton("Push → Queue");
           pushBtn.onTap = async () => {
             const res = await pushInventoryTaskToQueue(token, gistId, inv.id);
