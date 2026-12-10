@@ -1121,13 +1121,38 @@ function buildHomeWidget(summary, family, webAppUrl) {
     emptyI.font = Font.systemFont(10);
     emptyI.textColor = cMuted;
   } else {
-    for (const inv of summary.inventoryTasks.slice(0, invLimit)) {
+    // Group inventory tasks by Goal so the widget shows variety across goals
+    const invGroups = new Map();
+    for (const inv of summary.inventoryTasks) {
+      const gKey = inv.goalId || "__general__";
+      if (!invGroups.has(gKey)) invGroups.set(gKey, []);
+      invGroups.get(gKey).push(inv);
+    }
+
+    const picked = [];
+    const groupEntries = Array.from(invGroups.entries());
+    let round = 0;
+    while (picked.length < invLimit && round < 5) {
+      let addedInRound = false;
+      for (const [gKey, list] of groupEntries) {
+        if (picked.length >= invLimit) break;
+        if (round < list.length) {
+          const gLabel = gKey === "__general__" ? "Gen" : (summary.goalNameFor(gKey) || "Goal").slice(0, 10);
+          picked.push({ task: list[round], gLabel });
+          addedInRound = true;
+        }
+      }
+      if (!addedInRound) break;
+      round++;
+    }
+
+    for (const { task: inv, gLabel } of picked) {
       const row = invBox.addStack();
       row.layoutHorizontally();
       row.centerAlignContent();
       row.url = buildPushRunUrl(inv.id);
 
-      const titleTxt = row.addText(`↗ ${inv.title}`);
+      const titleTxt = row.addText(`↗ [${gLabel}] ${inv.title}`);
       titleTxt.font = Font.mediumSystemFont(10);
       titleTxt.textColor = cWhite;
       titleTxt.lineLimit = 1;
@@ -1168,71 +1193,8 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
     };
 
     // Focus & Previous
-    addHeader(`TODAY (${summary.todayStr}) — FOCUS`, "#0f172a");
-
-    const curRow = new UITableRow();
-    curRow.height = 56;
-    curRow.addText(
-      `★ Current: ${summary.currentTask ? summary.currentTask.title : "All clear"}`,
-      summary.currentTask
-        ? `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
-        : "Queue is empty"
-    );
-    table.addRow(curRow);
-
-    const prevRow = new UITableRow();
-    prevRow.height = 46;
-    prevRow.addText(
-      `⏮ Previous: ${summary.previousTask ? summary.previousTask.title : "None recorded"}`
-    );
-    table.addRow(prevRow);
-
-    // Reminders
-    addHeader(`⏰ TODAY'S REMINDERS (${summary.todayReminders.length})`, "#78350f");
-    if (summary.todayReminders.length === 0) {
-      const r = new UITableRow();
-      r.addText("No active reminders today.");
-      table.addRow(r);
-    } else {
-      for (const rem of summary.todayReminders) {
-        const r = new UITableRow();
-        const rTime = formatTime12h((rem.reminder && rem.reminder.time) || "15:45");
-        const rDur = (rem.reminder && rem.reminder.durationMinutes) || rem.estimatedDuration || 0;
-        r.addText(rem.title, `${rTime}${rDur > 0 ? ` · ${rDur}m` : ""}`);
-        table.addRow(r);
-      }
-    }
-
-    // Inventory with Push to Queue
-    addHeader(`📦 TASK INVENTORY (${summary.inventoryTasks.length}) — TAP TO PUSH TO QUEUE`, "#312e81");
-    if (summary.inventoryTasks.length === 0) {
-      const r = new UITableRow();
-      r.addText("Inventory is empty.");
-      table.addRow(r);
-    } else {
-      for (const inv of summary.inventoryTasks) {
-        const r = new UITableRow();
-        r.height = 52;
-        const gName = inv.goalId ? summary.goalNameFor(inv.goalId) : "";
-        r.addText(inv.title, `${inv.estimatedDuration}m${gName ? ` · ${gName}` : ""}`);
-        const pushBtn = r.addButton("Push → Queue");
-        pushBtn.onTap = async () => {
-          const res = await pushInventoryTaskToQueue(token, gistId, inv.id);
-          payload = res.payload;
-          populateTable();
-          table.reload();
-          const ok = new Alert();
-          ok.title = "Pushed to Queue";
-          ok.message = `"${inv.title}" moved to Next in Queue.`;
-          ok.addAction("OK");
-          await ok.presentAlert();
-        };
-        table.addRow(r);
-      }
-    }
-
-    // Apple Reminders Sync
-    addHeader("APPLE REMINDERS SYNC (TASKS + REMINDERS + ROUTINES)", "#065f46");
+    // Apple Reminders Sync & Quick Note (Top for fast 1-tap access)
+    addHeader("APPLE REMINDERS SYNC & QUICK NOTE", "#065f46");
 
     const syncDayRow = new UITableRow();
     syncDayRow.dismissOnSelect = false;
@@ -1310,6 +1272,87 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
       }
     };
     table.addRow(addNoteRow);
+
+    addHeader(`TODAY (${summary.todayStr}) — FOCUS`, "#0f172a");
+
+    const curRow = new UITableRow();
+    curRow.height = 56;
+    curRow.addText(
+      `★ Current: ${summary.currentTask ? summary.currentTask.title : "All clear"}`,
+      summary.currentTask
+        ? `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
+        : "Queue is empty"
+    );
+    table.addRow(curRow);
+
+    const prevRow = new UITableRow();
+    prevRow.height = 46;
+    prevRow.addText(
+      `⏮ Previous: ${summary.previousTask ? summary.previousTask.title : "None recorded"}`
+    );
+    table.addRow(prevRow);
+
+    // Reminders
+    addHeader(`⏰ TODAY'S REMINDERS (${summary.todayReminders.length})`, "#78350f");
+    if (summary.todayReminders.length === 0) {
+      const r = new UITableRow();
+      r.addText("No active reminders today.");
+      table.addRow(r);
+    } else {
+      for (const rem of summary.todayReminders) {
+        const r = new UITableRow();
+        const rTime = formatTime12h((rem.reminder && rem.reminder.time) || "15:45");
+        const rDur = (rem.reminder && rem.reminder.durationMinutes) || rem.estimatedDuration || 0;
+        r.addText(rem.title, `${rTime}${rDur > 0 ? ` · ${rDur}m` : ""}`);
+        table.addRow(r);
+      }
+    }
+
+    // Inventory Grouped by Goal with Push to Queue
+    addHeader(`📦 TASK INVENTORY (${summary.inventoryTasks.length}) — GROUPED BY GOAL`, "#312e81");
+    if (summary.inventoryTasks.length === 0) {
+      const r = new UITableRow();
+      r.addText("Inventory is empty.");
+      table.addRow(r);
+    } else {
+      const groupedInv = new Map();
+      for (const inv of summary.inventoryTasks) {
+        const gKey = inv.goalId || "__general__";
+        if (!groupedInv.has(gKey)) groupedInv.set(gKey, []);
+        groupedInv.get(gKey).push(inv);
+      }
+
+      for (const [gKey, items] of groupedInv.entries()) {
+        const gTitle = gKey === "__general__" ? "General / Unassigned" : summary.goalNameFor(gKey) || gKey;
+        const grpRow = new UITableRow();
+        grpRow.isHeader = true;
+        grpRow.height = 30;
+        grpRow.backgroundColor = new Color("#1e1b4b");
+        const grpTxt = grpRow.addText(`🎯 ${gTitle} (${items.length})`);
+        grpTxt.titleColor = new Color("#c7d2fe");
+        grpTxt.titleFont = Font.boldSystemFont(12);
+        table.addRow(grpRow);
+
+        for (const inv of items) {
+          const r = new UITableRow();
+          r.height = 50;
+          r.addText(inv.title, `${inv.estimatedDuration}m`);
+          const pushBtn = r.addButton("Push → Queue");
+          pushBtn.onTap = async () => {
+            const res = await pushInventoryTaskToQueue(token, gistId, inv.id);
+            payload = res.payload;
+            populateTable();
+            table.reload();
+            const ok = new Alert();
+            ok.title = "Pushed to Queue";
+            ok.message = `"${inv.title}" moved to Next in Queue.`;
+            ok.addAction("OK");
+            await ok.presentAlert();
+          };
+          table.addRow(r);
+        }
+      }
+    }
 
     // Actions Row
     addHeader("ACTIONS", "#334155");
