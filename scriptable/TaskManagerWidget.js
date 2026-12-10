@@ -781,8 +781,20 @@ function deriveSummary(payload) {
     .sort((a, b) => a.order - b.order);
 
   const currentTask = activeFocusCandidates[0] || pendingCandidates[0] || null;
+  const concurrentFocusTasks = activeFocusCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const remainingPending = pendingCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const upNextTask = remainingPending[0] || null;
+
+  const dayType = resolveDayType(todayStr, payload.dayClassifications || {});
+  const dayEvents = Array.isArray(payload.dayEvents) ? payload.dayEvents : [];
+  const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
+  const autoPushedEvents = dayEvents.filter(e => {
+    if (e.isPastSnapshot || !e.autoPush) return false;
+    if (!isDateInEffectiveRange(todayStr, e.effectiveFrom, e.effectiveUntil)) return false;
+    if (!isEventForDate(e, todayStr, dayType)) return false;
+    const evtMins = parseTimeParts(e.time || "00:00", 0, 0);
+    return evtMins.hour * 60 + evtMins.minute <= nowMins;
+  });
 
   const todayReminders = liveTasks
     .filter(t => {
@@ -791,7 +803,7 @@ function deriveSummary(payload) {
       }
       if (isTaskCompletedOnDate(t, todayStr) || isTaskSkippedOnDate(t, todayStr)) return false;
       if (t.itemType === "reminder") return true;
-      return isReminderForDate(t.reminder, todayStr);
+      return isReminderForDate(t.reminder, todayStr, dayType);
     })
     .sort((a, b) => {
       const ta = (a.reminder && a.reminder.time) || "15:45";
@@ -813,6 +825,8 @@ function deriveSummary(payload) {
     goals,
     previousTask,
     currentTask,
+    concurrentFocusTasks,
+    autoPushedEvents,
     upNextTask,
     queueCount: (currentTask ? 1 : 0) + remainingPending.length,
     todayReminders,
@@ -863,10 +877,140 @@ async function pushInventoryTaskToQueue(token, gistId, taskId) {
   return { pushedTask: target, payload: updatedPayload };
 }
 
-function buildPushRunUrl(taskId) {
+async function removeManagedRemindersForTask(taskId) {
+  try {
+    const targetList = await resolveTargetRemindersList();
+    const existing = await Reminder.allIncomplete([targetList]);
+    for (const rem of existing) {
+      const m = String(rem.notes || "").match(SYNC_TAG_REGEX);
+      if (m && m[2] === taskId && (m[1] === "task" || m[1] === "task_start" || m[1] === "task_end")) {
+        await rem.remove();
+      }
+    }
+  } catch (_) {}
+}
+
+async function completeTaskInGist(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const target = tasks.find(t => !t.isPastSnapshot && (!taskId ? t.status === "in_progress" : t.id === taskId));
+  if (!target) return { completedTask: null, payload };
+
+  const now = new Date();
+  const dateStr = formatDateYMD(now);
+  const timePart = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const completedStamp = `${dateStr} ${timePart}`;
+  const nowIso = now.toISOString();
+  const loggedDuration = target.estimatedDuration || (target.reminder && target.reminder.durationMinutes) || 0;
+  const repeating = isTaskRepeating(target);
+
+  const updatedTasks = tasks.map(t => {
+    if (t.id !== target.id) return t;
+    if (repeating) {
+      const completedDates = Array.from(new Set([...(t.completedDates || []), dateStr]));
+      const completionLogs = [
+        ...(t.completionLogs || []).filter(l => l.date !== dateStr),
+        {
+          date: dateStr,
+          loggedMinutes: loggedDuration,
+          completedAt: completedStamp,
+          pushedToActiveAt: t.pushedToActiveAt,
+          startedAt: t.startedAt || t.pushedToActiveAt
+        }
+      ];
+      return {
+        ...t,
+        status: t.status === "in_progress" ? "pending" : t.status,
+        completedDates,
+        completionLogs,
+        lastUpdated: nowIso
+      };
+    }
+    return {
+      ...t,
+      status: "completed",
+      loggedTimeMinutes: loggedDuration,
+      startedAt: t.startedAt || t.pushedToActiveAt,
+      completedAt: completedStamp,
+      lastUpdated: nowIso
+    };
+  });
+
+  const updatedPayload = {
+    ...payload,
+    updatedAt: nowIso,
+    tasks: updatedTasks
+  };
+
+  await savePlannerData(token, gistId, updatedPayload);
+  await removeManagedRemindersForTask(target.id);
+  return { completedTask: target, payload: updatedPayload };
+}
+
+async function skipTaskInGist(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const target = tasks.find(t => !t.isPastSnapshot && t.id === taskId);
+  if (!target) return { skippedTask: null, payload };
+
+  const now = new Date();
+  const dateStr = formatDateYMD(now);
+  const nowIso = now.toISOString();
+  const repeating = isTaskRepeating(target);
+
+  const updatedTasks = tasks.map(t => {
+    if (t.id !== target.id) return t;
+    if (repeating) {
+      const skippedDates = Array.from(new Set([...(t.skippedDates || []), dateStr]));
+      return {
+        ...t,
+        status: t.status === "in_progress" ? "pending" : t.status,
+        skippedDates,
+        lastUpdated: nowIso
+      };
+    }
+    return {
+      ...t,
+      status: "skipped",
+      skippedAt: `${dateStr} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+      lastUpdated: nowIso
+    };
+  });
+
+  const updatedPayload = {
+    ...payload,
+    updatedAt: nowIso,
+    tasks: updatedTasks
+  };
+
+  await savePlannerData(token, gistId, updatedPayload);
+  await removeManagedRemindersForTask(target.id);
+  return { skippedTask: target, payload: updatedPayload };
+}
+
+async function scheduleTaskEndNotification(task) {
+  const mins = Math.max(1, Number(task.estimatedDuration || (task.reminder && task.reminder.durationMinutes) || 15));
+  const triggerDate = new Date(Date.now() + mins * 60000);
+  const n = new Notification();
+  n.title = `⏰ Time's Up: ${task.title}`;
+  n.body = `Your ${mins}m timer for "${task.title}" has finished. Tap to complete or log.`;
+  n.sound = "default";
+  n.setTriggerDate(triggerDate);
+  n.openURL = buildActionRunUrl("complete", task.id);
+  await n.schedule();
+  return { mins, triggerDate };
+}
+
+function buildActionRunUrl(action, taskId) {
   const base = URLScheme.forRunningScript();
   const sep = base.includes("?") ? "&" : "?";
-  return `${base}${sep}action=push&id=${encodeURIComponent(taskId)}`;
+  let url = `${base}${sep}action=${encodeURIComponent(action)}`;
+  if (taskId) url += `&id=${encodeURIComponent(taskId)}`;
+  return url;
+}
+
+function buildPushRunUrl(taskId) {
+  return buildActionRunUrl("push", taskId);
 }
 
 // ============================================================================
@@ -959,6 +1103,13 @@ function buildHomeWidget(summary, family, webAppUrl) {
   appLbl.font = Font.boldMonospacedSystemFont(10);
   appLbl.textColor = cBlue;
   header.addSpacer();
+  if (family !== "small") {
+    const noteLink = header.addText("📝 Note");
+    noteLink.font = Font.boldMonospacedSystemFont(9);
+    noteLink.textColor = cAmber;
+    noteLink.url = buildActionRunUrl("add_note");
+    header.addSpacer(8);
+  }
   const countLbl = header.addText(`Q:${summary.queueCount} • INV:${summary.inventoryTasks.length}`);
   countLbl.font = Font.semiboldMonospacedSystemFont(10);
   countLbl.textColor = cMuted;
@@ -1052,14 +1203,41 @@ function buildHomeWidget(summary, family, webAppUrl) {
   focusTitle.textColor = cWhite;
   focusTitle.lineLimit = 1;
 
-  if (summary.currentTask && summary.currentTask.goalId) {
-    const gName = summary.goalNameFor(summary.currentTask.goalId);
+  if (summary.currentTask) {
+    const metaRow = focusCard.addStack();
+    metaRow.layoutHorizontally();
+    metaRow.centerAlignContent();
+    const gName = summary.currentTask.goalId ? summary.goalNameFor(summary.currentTask.goalId) : "";
     if (gName) {
-      const gTxt = focusCard.addText(`Goal: ${gName}`);
+      const gTxt = metaRow.addText(`Goal: ${gName}`);
       gTxt.font = Font.mediumSystemFont(10);
       gTxt.textColor = cIndigo;
       gTxt.lineLimit = 1;
     }
+    metaRow.addSpacer();
+    const timerLink = metaRow.addText("⏱ Timer");
+    timerLink.font = Font.boldMonospacedSystemFont(9);
+    timerLink.textColor = cAmber;
+    timerLink.url = buildActionRunUrl("start_timer", summary.currentTask.id);
+    metaRow.addSpacer(8);
+    const doneLink = metaRow.addText("✓ Done");
+    doneLink.font = Font.boldMonospacedSystemFont(9);
+    doneLink.textColor = cGreen;
+    doneLink.url = buildActionRunUrl("complete", summary.currentTask.id);
+  }
+
+  // Simultaneous Shadow / Auto-Push Focus items
+  const simCount = (summary.concurrentFocusTasks ? summary.concurrentFocusTasks.length : 0) + (summary.autoPushedEvents ? summary.autoPushedEvents.length : 0);
+  if (simCount > 0) {
+    focusCard.addSpacer(3);
+    const simParts = [
+      ...(summary.concurrentFocusTasks || []).map(t => `⚡ ${t.title}`),
+      ...(summary.autoPushedEvents || []).map(e => `📅 ${e.title}`)
+    ];
+    const simTxt = focusCard.addText(simParts.join(" · "));
+    simTxt.font = Font.mediumSystemFont(10);
+    simTxt.textColor = new Color("#c4b5fd");
+    simTxt.lineLimit = 1;
   }
 
   w.addSpacer(7);
@@ -1276,14 +1454,62 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
     addHeader(`TODAY (${summary.todayStr}) — FOCUS`, "#0f172a");
 
     const curRow = new UITableRow();
-    curRow.height = 56;
+    curRow.height = 58;
     curRow.addText(
       `★ Current: ${summary.currentTask ? summary.currentTask.title : "All clear"}`,
       summary.currentTask
         ? `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
         : "Queue is empty"
     );
+    if (summary.currentTask) {
+      const doneBtn = curRow.addButton("✓ Done");
+      doneBtn.onTap = async () => {
+        const res = await completeTaskInGist(token, gistId, summary.currentTask.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+        const ok = new Alert();
+        ok.title = "Task Completed";
+        ok.message = `"${summary.currentTask.title}" marked complete & synced.`;
+        ok.addAction("OK");
+        await ok.presentAlert();
+      };
+      const timerBtn = curRow.addButton("⏱ Timer");
+      timerBtn.onTap = async () => {
+        const res = await scheduleTaskEndNotification(summary.currentTask);
+        const ok = new Alert();
+        ok.title = "Timer Started";
+        ok.message = `Notification scheduled in ${res.mins}m for "${summary.currentTask.title}".`;
+        ok.addAction("OK");
+        await ok.presentAlert();
+      };
+      const skipBtn = curRow.addButton("Skip");
+      skipBtn.onTap = async () => {
+        const res = await skipTaskInGist(token, gistId, summary.currentTask.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
+    }
     table.addRow(curRow);
+
+    // Simultaneous Focus Tasks (Shadow / Concurrent)
+    for (const ct of summary.concurrentFocusTasks || []) {
+      const ctRow = new UITableRow();
+      ctRow.height = 52;
+      ctRow.addText(
+        `⚡ ${ct.isShadow ? "[Shadow] " : ""}${ct.title}`,
+        `${formatTime12h(ct.sdt)} · ${ct.estimatedDuration}m`
+      );
+      const ctDoneBtn = ctRow.addButton("✓ Done");
+      ctDoneBtn.onTap = async () => {
+        const res = await completeTaskInGist(token, gistId, ct.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
+      table.addRow(ctRow);
+    }
 
     const prevRow = new UITableRow();
     prevRow.height = 46;
@@ -1524,6 +1750,78 @@ async function main() {
         const alert = new Alert();
         alert.title = "Reminders Sync Failed";
         alert.message = errMsg;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    }
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "complete") {
+    try {
+      const { completedTask, payload } = await completeTaskInGist(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      Script.setWidget(buildHomeWidget(summary, config.widgetFamily || "medium", webAppUrl));
+      if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = completedTask ? "Task Completed" : "Not Found";
+        alert.message = completedTask
+          ? `"${completedTask.title}" marked complete & Apple Reminder cleared.`
+          : "No active task found to complete.";
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (err) {
+      if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Complete Failed";
+        alert.message = String(err.message || err);
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    }
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "skip" && targetTaskId) {
+    try {
+      const { skippedTask, payload } = await skipTaskInGist(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      Script.setWidget(buildHomeWidget(summary, config.widgetFamily || "medium", webAppUrl));
+      if (!config.runsInWidget && skippedTask) {
+        const alert = new Alert();
+        alert.title = "Task Skipped";
+        alert.message = `"${skippedTask.title}" skipped.`;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (_) {}
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "start_timer") {
+    try {
+      const payload = await fetchPlannerData(token, gistId);
+      const summary = deriveSummary(payload);
+      const task = (targetTaskId && (payload.tasks || []).find(t => t.id === targetTaskId)) || summary.currentTask;
+      if (task) {
+        const res = await scheduleTaskEndNotification(task);
+        if (!config.runsInWidget) {
+          const alert = new Alert();
+          alert.title = "Timer Started";
+          alert.message = `End-of-task alert scheduled in ${res.mins}m for "${task.title}".`;
+          alert.addAction("OK");
+          await alert.presentAlert();
+        }
+      }
+    } catch (err) {
+      if (!config.runsInWidget) {
+        const alert = new Alert();
+        alert.title = "Timer Failed";
+        alert.message = String(err.message || err);
         alert.addAction("OK");
         await alert.presentAlert();
       }
