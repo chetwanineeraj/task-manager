@@ -104,6 +104,8 @@ interface PlannerContextType {
   sortQueueByTime: () => void;
   pushInventoryTaskToQueue: (id: string) => void;
   promoteTaskToFocus: (id: string) => void;
+  returnTaskToQueue: (id: string) => void;
+  returnTaskToInventory: (id: string) => void;
   
   // Goal Actions
   addGoal: (goal: Omit<Goal, 'id' | 'completionPercentage'>) => Goal;
@@ -1179,6 +1181,40 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
+  const returnTaskToQueue = (taskId: string) => {
+    const nowIso = new Date().toISOString();
+    setTasks(prev => {
+      const maxOrder = prev
+        .filter(t => !t.isPastSnapshot && (t.status === 'pending' || t.status === 'in_progress'))
+        .reduce((m, t) => Math.max(m, t.order || 0), 0);
+      return prev.map(t =>
+        t.id === taskId && !t.isPastSnapshot
+          ? {
+              ...t,
+              status: 'pending' as TaskStatus,
+              order: maxOrder + 1,
+              lastUpdated: nowIso
+            }
+          : t
+      );
+    });
+  };
+
+  const returnTaskToInventory = (taskId: string) => {
+    const nowIso = new Date().toISOString();
+    setTasks(prev =>
+      prev.map(t =>
+        t.id === taskId && !t.isPastSnapshot
+          ? {
+              ...t,
+              status: 'inventory' as TaskStatus,
+              lastUpdated: nowIso
+            }
+          : t
+      )
+    );
+  };
+
   // Goal Actions
   const addGoal = (goalData: Omit<Goal, 'id' | 'completionPercentage'>): Goal => {
     const id = 'goal-' + Date.now();
@@ -1881,6 +1917,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sortQueueByTime,
         pushInventoryTaskToQueue,
         promoteTaskToFocus,
+        returnTaskToQueue,
+        returnTaskToInventory,
         addGoal,
         updateGoal,
         deleteGoal,

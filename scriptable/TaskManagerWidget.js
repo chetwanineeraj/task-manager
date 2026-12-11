@@ -579,7 +579,7 @@ function collectReminderItemsForRange(payload, startDateStr, endDateStr) {
           title: `${isReminder ? "🚨 " : ""}${task.title}${shadowTag}`,
           dueDate,
           notes: notesParts.join("\n"),
-          priority: isReminder ? 1 : 0
+          priority: 1
         });
       }
     }
@@ -598,7 +598,7 @@ function collectReminderItemsForRange(payload, startDateStr, endDateStr) {
         title: `🔁 ${routine.name}`,
         dueDate,
         notes: `${tag}\nRoutine (${routine.frequency || "Daily"})`,
-        priority: 0
+        priority: 1
       });
     }
 
@@ -988,6 +988,43 @@ async function skipTaskInGist(token, gistId, taskId) {
   return { skippedTask: target, payload: updatedPayload };
 }
 
+async function returnTaskToQueueInGist(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const maxOrder = tasks
+    .filter(t => !t.isPastSnapshot && (t.status === "pending" || t.status === "in_progress"))
+    .reduce((m, t) => Math.max(m, t.order || 0), 0);
+  const nowIso = new Date().toISOString();
+  let movedTask = null;
+  const updatedTasks = tasks.map(t => {
+    if (t.id === taskId && !t.isPastSnapshot) {
+      movedTask = t;
+      return { ...t, status: "pending", order: maxOrder + 1, lastUpdated: nowIso };
+    }
+    return t;
+  });
+  const updatedPayload = { ...payload, updatedAt: nowIso, tasks: updatedTasks };
+  await savePlannerData(token, gistId, updatedPayload);
+  return { movedTask, payload: updatedPayload };
+}
+
+async function returnTaskToInventoryInGist(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const nowIso = new Date().toISOString();
+  let movedTask = null;
+  const updatedTasks = tasks.map(t => {
+    if (t.id === taskId && !t.isPastSnapshot) {
+      movedTask = t;
+      return { ...t, status: "inventory", lastUpdated: nowIso };
+    }
+    return t;
+  });
+  const updatedPayload = { ...payload, updatedAt: nowIso, tasks: updatedTasks };
+  await savePlannerData(token, gistId, updatedPayload);
+  return { movedTask, payload: updatedPayload };
+}
+
 async function scheduleTaskEndNotification(task) {
   const mins = Math.max(1, Number(task.estimatedDuration || (task.reminder && task.reminder.durationMinutes) || 15));
   const triggerDate = new Date(Date.now() + mins * 60000);
@@ -1091,6 +1128,7 @@ function buildHomeWidget(summary, family, webAppUrl) {
   const cMuted = new Color("#94a3b8");
   const cWhite = new Color("#f8fafc");
   const cAmber = new Color("#fbbf24");
+  const cGreen = new Color("#4ade80");
   const cIndigo = new Color("#a5b4fc");
   const cCard = new Color("#1e293b", 0.9);
   const cFocusCard = new Color("#1d4ed8", 0.28);
@@ -1479,6 +1517,20 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
         populateTable();
         table.reload();
       };
+      const queueBtn = curRow.addButton("↩ Queue");
+      queueBtn.onTap = async () => {
+        const res = await returnTaskToQueueInGist(token, gistId, summary.currentTask.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
+      const invBtn = curRow.addButton("📦 Inv");
+      invBtn.onTap = async () => {
+        const res = await returnTaskToInventoryInGist(token, gistId, summary.currentTask.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
     }
     table.addRow(curRow);
 
@@ -1493,6 +1545,20 @@ async function presentInteractiveApp(token, gistId, webAppUrl) {
       const ctDoneBtn = ctRow.addButton("✓ Done");
       ctDoneBtn.onTap = async () => {
         const res = await completeTaskInGist(token, gistId, ct.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
+      const ctQueueBtn = ctRow.addButton("↩ Queue");
+      ctQueueBtn.onTap = async () => {
+        const res = await returnTaskToQueueInGist(token, gistId, ct.id);
+        payload = res.payload;
+        populateTable();
+        table.reload();
+      };
+      const ctInvBtn = ctRow.addButton("📦 Inv");
+      ctInvBtn.onTap = async () => {
+        const res = await returnTaskToInventoryInGist(token, gistId, ct.id);
         payload = res.payload;
         populateTable();
         table.reload();
