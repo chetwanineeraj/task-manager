@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter, TaskItemType, TaskRecurrence } from '../../types';
-import { formatTime12Hour, fromDateTimeLocalValue, toDateTimeLocalValue, toTimeInputValue } from '../../utils/dateUtils';
+import {
+  extractTimePart,
+  formatTime12Hour,
+  fromDateTimeLocalValue,
+  getTodayDateStr,
+  toDateTimeLocalValue,
+  toTimeInputValue
+} from '../../utils/dateUtils';
 import { X, Bell, Share2, Plus, RotateCcw, Repeat } from 'lucide-react';
 
 interface AddTaskModalProps {
@@ -28,19 +35,52 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
   const [itemType, setItemType] = useState<TaskItemType>('regular');
   const [repeat, setRepeat] = useState<TaskRecurrence>('none');
 
-  useEffect(() => {
-    if (isOpen && initialDate) {
-      setSdt(prev => prev || `${initialDate} 10:00`);
-      setEdt(prev => prev || `${initialDate} 11:00`);
-    }
-  }, [isOpen, initialDate]);
-  
-  // Reminder Toggle (FR-2 #4: Binary toggle. Selecting Yes dynamically expands sub-fields)
   const [reminderEnabled, setReminderEnabled] = useState<boolean>(false);
   const [reminderFrequency, setReminderFrequency] = useState<'once' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly'>('once');
   const [reminderDate, setReminderDate] = useState<string>('');
   const [reminderTime, setReminderTime] = useState<string>('');
   const [reminderDuration, setReminderDuration] = useState<string>('');
+  const [reminderDateDirty, setReminderDateDirty] = useState<boolean>(false);
+  const [reminderTimeDirty, setReminderTimeDirty] = useState<boolean>(false);
+  const [reminderDurationDirty, setReminderDurationDirty] = useState<boolean>(false);
+
+  const extractDatePart = (val: string) => {
+    const part = (val || '').trim().split(/[ T]/)[0] || '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(part) ? part : '';
+  };
+
+  useEffect(() => {
+    if (isOpen && initialDate) {
+      setSdt(prev => prev || `${initialDate} 10:00`);
+      setEdt(prev => prev || `${initialDate} 11:00`);
+      if (!reminderDateDirty) setReminderDate(prev => prev || initialDate);
+      if (!reminderTimeDirty) setReminderTime(prev => prev || '10:00');
+    }
+  }, [isOpen, initialDate, reminderDateDirty, reminderTimeDirty]);
+
+  const handleTimeMinutesChange = (val: string) => {
+    setTimeMinutes(val);
+    if (!reminderDurationDirty) {
+      setReminderDuration(val);
+    }
+  };
+
+  const handleSdtChange = (val: string) => {
+    setSdt(val);
+    const dPart = extractDatePart(val);
+    const tPart = extractTimePart(val);
+    if (!reminderDateDirty && dPart) setReminderDate(dPart);
+    if (!reminderTimeDirty && tPart) setReminderTime(tPart);
+  };
+
+  const handleEnableReminder = () => {
+    setReminderEnabled(true);
+    const dPart = extractDatePart(sdt) || getTodayDateStr();
+    const tPart = extractTimePart(sdt);
+    if (!reminderDateDirty && !reminderDate) setReminderDate(dPart);
+    if (!reminderTimeDirty && !reminderTime && tPart) setReminderTime(tPart);
+    if (!reminderDurationDirty && !reminderDuration && timeMinutes) setReminderDuration(timeMinutes);
+  };
 
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
@@ -69,6 +109,9 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
     setReminderDate('');
     setReminderTime('');
     setReminderDuration('');
+    setReminderDateDirty(false);
+    setReminderTimeDirty(false);
+    setReminderDurationDirty(false);
     setTitle('');
     setDescription('');
     setPushToCalendar(false);
@@ -187,7 +230,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
               type="number"
               min="0"
               value={timeMinutes}
-              onChange={e => setTimeMinutes(e.target.value)}
+              onChange={e => handleTimeMinutesChange(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               placeholder="e.g. 45 (leave blank or 0 for no rollover)"
             />
@@ -207,7 +250,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
               <input
                 type="datetime-local"
                 value={toDateTimeLocalValue(sdt)}
-                onChange={e => setSdt(fromDateTimeLocalValue(e.target.value))}
+                onChange={e => handleSdtChange(fromDateTimeLocalValue(e.target.value))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
               />
             </div>
@@ -262,7 +305,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                   type="radio"
                   name="reminderToggle"
                   checked={reminderEnabled}
-                  onChange={() => setReminderEnabled(true)}
+                  onChange={handleEnableReminder}
                   className="mr-1.5 text-blue-600 focus:ring-blue-500"
                 />
                 Yes
@@ -307,7 +350,10 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                   <input
                     type="date"
                     value={reminderDate}
-                    onChange={e => setReminderDate(e.target.value)}
+                    onChange={e => {
+                      setReminderDateDirty(true);
+                      setReminderDate(e.target.value);
+                    }}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
                   />
                 </div>
@@ -318,7 +364,10 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                   <input
                     type="time"
                     value={toTimeInputValue(reminderTime)}
-                    onChange={e => setReminderTime(e.target.value)}
+                    onChange={e => {
+                      setReminderTimeDirty(true);
+                      setReminderTime(e.target.value);
+                    }}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200 font-mono"
                   />
                 </div>
@@ -329,7 +378,10 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
                   <input
                     type="number"
                     value={reminderDuration}
-                    onChange={e => setReminderDuration(e.target.value)}
+                    onChange={e => {
+                      setReminderDurationDirty(true);
+                      setReminderDuration(e.target.value);
+                    }}
                     className="mt-1 w-full text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-slate-800 dark:text-slate-200"
                     placeholder="e.g. 15"
                   />

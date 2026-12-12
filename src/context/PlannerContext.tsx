@@ -96,6 +96,7 @@ interface PlannerContextType {
   addTask: (task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>) => Task;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
+  deleteTasks: (ids: string[]) => void;
   completeTask: (id: string, actualMinutes?: number, targetDateStr?: string) => void;
   skipTask: (id: string, targetDateStr?: string) => void;
   reorderTasks: (reorderedTasks: Task[]) => void;
@@ -681,11 +682,6 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     newTask.edt = cleanEdt;
 
     const todayDayType = resolveDayType(todayStr, dayClassifications);
-    if ((resolvedAutoPush || resolvedReminder?.autoPush) && isTaskScheduledOnDate(newTask, todayStr, todayDayType)) {
-      newTask.status = 'in_progress';
-      newTask.startedAt = nowIso;
-    }
-
     if (isTaskRepeating(newTask)) {
       const sdtDate = cleanSdt.split(' ')[0] || cleanSdt.split('T')[0] || todayStr;
       if (!newTask.effectiveFrom) {
@@ -694,6 +690,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (newTask.reminder?.enabled && !newTask.reminder.date) {
         newTask.reminder = { ...newTask.reminder, date: newTask.effectiveFrom };
       }
+    }
+
+    if ((resolvedAutoPush || resolvedReminder?.autoPush) && isTaskScheduledOnDate(newTask, todayStr, todayDayType)) {
+      newTask.status = 'in_progress';
+      newTask.startedAt = nowIso;
     }
 
     if (newTask.pushToCalendar && syncEnabled) {
@@ -871,22 +872,35 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
-  // Delete Task
-  const deleteTask = (id: string) => {
-    const t = tasks.find(item => item.id === id);
-    if (t?.externalEventId && syncEnabled) {
-      setExternalEvents(prev => prev.filter(e => e.id !== t.externalEventId));
-      addSyncLog({
-        direction: 'outbound',
-        entityType: 'task',
-        title: t.title,
-        action: 'delete',
-        status: 'synced',
-        details: `Deleted task "${t.title}" and purged external calendar event`
-      });
+  // Delete one or many Tasks (purging any synced external calendar events)
+  const deleteTasks = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const toDelete = tasks.filter(item => idSet.has(item.id));
+    if (syncEnabled) {
+      const extIdsToRemove = new Set(
+        toDelete.map(t => t.externalEventId).filter((extId): extId is string => Boolean(extId))
+      );
+      if (extIdsToRemove.size > 0) {
+        setExternalEvents(prev => prev.filter(e => !extIdsToRemove.has(e.id)));
+        toDelete.forEach(t => {
+          if (t.externalEventId) {
+            addSyncLog({
+              direction: 'outbound',
+              entityType: 'task',
+              title: t.title,
+              action: 'delete',
+              status: 'synced',
+              details: `Deleted task "${t.title}" and purged external calendar event`
+            });
+          }
+        });
+      }
     }
-    setTasks(prev => prev.filter(item => item.id !== id));
+    setTasks(prev => prev.filter(item => !idSet.has(item.id)));
   };
+
+  const deleteTask = (id: string) => deleteTasks([id]);
 
   const rollUpGoalCompletion = (goalId: string | undefined, loggedDuration: number) => {
     if (!goalId) return;
@@ -1009,48 +1023,66 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTasks(reorderedTasks);
   };
 
-  const moveTaskUp = (taskId: string) => {
+  const isTaskEligibleForDate = (t: Task, dateStr: string, dayType: DayType) =>
+    !isTaskCompletedOnDate(t, dateStr) &&
+    !isTaskSkippedOnDate(t, dateStr) &&
+    (!isTaskRepeating(t) || isTaskScheduledOnDate(t, dateStr, dayType));
+
+  const shiftQueueTask = (taskId: string, delta: -1 | 1) => {
+    const dateStr = getTodayDateStr();
+    const dayType = resolveDayType(dateStr, dayClassifications);
     setTasks(prev => {
-      // Get all active (in_progress & pending) live tasks in order
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
+      const curTask = prev.find(
+        t => !t.isPastSnapshot && t.status === 'in_progress' && isTaskEligibleForDate(t, dateStr, dayType)
+      );
       const pendingList = prev
-        .filter(t => !t.isPastSnapshot && t.status === 'pending')
+        .filter(
+          t => !t.isPastSnapshot && t.status === 'pending' && isTaskEligibleForDate(t, dateStr, dayType)
+        )
         .sort((a, b) => a.order - b.order);
       const activeQueue = curTask ? [curTask, ...pendingList] : pendingList;
 
       const idx = activeQueue.findIndex(t => t.id === taskId);
-      if (idx <= 0) return prev; // already at top
+      const swapIdx = idx + delta;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= activeQueue.length) return prev;
 
       const newQueue = [...activeQueue];
       const target = newQueue[idx];
-      newQueue[idx] = newQueue[idx - 1];
-      newQueue[idx - 1] = target;
+      newQueue[idx] = newQueue[swapIdx];
+      newQueue[swapIdx] = target;
 
-      // New index 0 becomes in_progress; others become pending
+      const nowIso = new Date().toISOString();
       const updatedActive = newQueue.map((t, i) => ({
         ...t,
         order: i,
         status: (i === 0 ? 'in_progress' : 'pending') as TaskStatus,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: nowIso
       }));
 
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
-      );
+      const activeIds = new Set(activeQueue.map(t => t.id));
+      const otherTasks = prev.filter(t => !activeIds.has(t.id));
       return [...otherTasks, ...updatedActive];
     });
   };
 
+  const moveTaskUp = (taskId: string) => shiftQueueTask(taskId, -1);
+
   const sortQueueByTime = () => {
+    const dateStr = getTodayDateStr();
+    const dayType = resolveDayType(dateStr, dayClassifications);
     setTasks(prev => {
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
-      const pendingList = prev.filter(t => !t.isPastSnapshot && t.status === 'pending');
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
+      const curTask = prev.find(
+        t => !t.isPastSnapshot && t.status === 'in_progress' && isTaskEligibleForDate(t, dateStr, dayType)
+      );
+      const pendingList = prev.filter(
+        t => !t.isPastSnapshot && t.status === 'pending' && isTaskEligibleForDate(t, dateStr, dayType)
       );
 
       const allActive = curTask ? [curTask, ...pendingList] : pendingList;
       if (allActive.length <= 1) return prev;
+
+      const activeIds = new Set(allActive.map(t => t.id));
+      const otherTasks = prev.filter(t => !activeIds.has(t.id));
 
       // Sort all active tasks chronologically by scheduled time (sdt)
       const sortedActive = [...allActive].sort((a, b) => {
@@ -1070,35 +1102,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const moveTaskDown = (taskId: string) => {
-    setTasks(prev => {
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
-      const pendingList = prev
-        .filter(t => !t.isPastSnapshot && t.status === 'pending')
-        .sort((a, b) => a.order - b.order);
-      const activeQueue = curTask ? [curTask, ...pendingList] : pendingList;
-
-      const idx = activeQueue.findIndex(t => t.id === taskId);
-      if (idx < 0 || idx >= activeQueue.length - 1) return prev; // already at bottom
-
-      const newQueue = [...activeQueue];
-      const target = newQueue[idx];
-      newQueue[idx] = newQueue[idx + 1];
-      newQueue[idx + 1] = target;
-
-      const updatedActive = newQueue.map((t, i) => ({
-        ...t,
-        order: i,
-        status: (i === 0 ? 'in_progress' : 'pending') as TaskStatus,
-        lastUpdated: new Date().toISOString()
-      }));
-
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
-      );
-      return [...otherTasks, ...updatedActive];
-    });
-  };
+  const moveTaskDown = (taskId: string) => shiftQueueTask(taskId, 1);
 
   const pushInventoryTaskToQueue = (taskId: string) => {
     const todayStr = getTodayDateStr();
@@ -1140,28 +1144,36 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const activeGoal = currentTask?.goalId ? goals.find(g => g.id === currentTask.goalId) : undefined;
     const activeIsShadow = Boolean(currentTask?.isShadow || activeGoal?.isShadow);
 
-    setTasks(prev =>
-      prev.map(t => {
-        if (t.isPastSnapshot) return t;
+    setTasks(prev => {
+      let promotedEntry: Task | null = null;
+      const restTasks: Task[] = [];
+
+      for (const t of prev) {
+        if (t.isPastSnapshot) {
+          restTasks.push(t);
+          continue;
+        }
         if (t.id === taskId) {
-          return {
+          promotedEntry = {
             ...t,
             status: 'in_progress' as TaskStatus,
             pushedToActiveAt: t.pushedToActiveAt || nowIso,
             startedAt: t.startedAt || nowIso,
             lastUpdated: nowIso
           };
+          continue;
         }
         // If the currently displayed focus task was still 'pending' and either task is Shadow,
         // lock it into 'in_progress' so multiple Shadow tasks (or Shadow + Regular) run simultaneously.
         if (activeId && t.id === activeId && (targetIsShadow || activeIsShadow)) {
-          return {
+          restTasks.push({
             ...t,
             status: 'in_progress' as TaskStatus,
             pushedToActiveAt: t.pushedToActiveAt || nowIso,
             startedAt: t.startedAt || nowIso,
             lastUpdated: nowIso
-          };
+          });
+          continue;
         }
         // Allow simultaneous focus when one is Shadow and the other is Regular.
         // Only demote an existing in_progress task if it's the same track (both Regular).
@@ -1169,16 +1181,19 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const tGoal = t.goalId ? goals.find(g => g.id === t.goalId) : undefined;
           const tIsShadow = Boolean(t.isShadow || tGoal?.isShadow);
           if (!targetIsShadow && !tIsShadow) {
-            return {
+            restTasks.push({
               ...t,
               status: 'pending' as TaskStatus,
               lastUpdated: nowIso
-            };
+            });
+            continue;
           }
         }
-        return t;
-      })
-    );
+        restTasks.push(t);
+      }
+
+      return promotedEntry ? [promotedEntry, ...restTasks] : restTasks;
+    });
   };
 
   const returnTaskToQueue = (taskId: string) => {
@@ -1763,19 +1778,18 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     completedTasks.slice(-1)[0] ||
     null;
 
-  // Current active focus task: first in_progress task, or first pending task (excluding repeating tasks already done/skipped today)
+  // Active date & classification
+  const currentDate = todayStr;
+  const currentDayType = resolveDayType(currentDate, dayClassifications);
+
+  // Current active focus task: first in_progress task, or first pending task
+  // (excluding repeating tasks already done/skipped today or not scheduled for today's day type)
   const activeFocusCandidates = liveTasks.filter(
-    t =>
-      t.status === 'in_progress' &&
-      !isTaskCompletedOnDate(t, todayStr) &&
-      !isTaskSkippedOnDate(t, todayStr)
+    t => t.status === 'in_progress' && isTaskEligibleForDate(t, todayStr, currentDayType)
   );
   const pendingCandidates = liveTasks
     .filter(
-      t =>
-        t.status === 'pending' &&
-        !isTaskCompletedOnDate(t, todayStr) &&
-        !isTaskSkippedOnDate(t, todayStr)
+      t => t.status === 'pending' && isTaskEligibleForDate(t, todayStr, currentDayType)
     )
     .sort((a, b) => a.order - b.order);
 
@@ -1792,10 +1806,6 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Next in Queue: pipeline of upcoming tasks after Up Next
   const nextInQueue = remainingPending.slice(1);
-
-  // Active date & classification
-  const currentDate = '2026-11-27'; // Fixed anchor for demo matching BRD date
-  const currentDayType = dayClassifications[currentDate] || 'workday';
 
   // Automatic Gap Audit Logging & Active Task Start Timestamping
   useEffect(() => {
@@ -1909,6 +1919,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTask,
         updateTask,
         deleteTask,
+        deleteTasks,
         completeTask,
         skipTask,
         reorderTasks,

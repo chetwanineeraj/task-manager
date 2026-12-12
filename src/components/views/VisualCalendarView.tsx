@@ -68,11 +68,11 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
     simulateExternalEventCreate
   } = usePlanner();
 
-  // Dynamic Month & Year Navigation State (Defaults to Nov 2026 per BRD)
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
-  const [selectedMonth, setSelectedMonth] = useState<number>(10); // 0 = Jan, 10 = Nov
+  // Dynamic Month & Year Navigation State (Defaults to current month & year)
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth());
 
-  // Active Week Offset for Week Strip View (0 = week containing Nov 27, 2026)
+  // Active Week Offset for Week Strip View (0 = current week)
   const [weekOffset, setWeekOffset] = useState<number>(0);
 
   // Calendar View Horizon Mode: 'month_grid' | 'week_strip' | 'wireframe_5day'
@@ -232,9 +232,11 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
     return days;
   }, [selectedYear, selectedMonth]);
 
-  // Generate Week Strip Days based on weekOffset from base date (2026-11-23 Monday)
+  // Generate Week Strip Days based on weekOffset from Monday of the current week
   const weekStripDays = useMemo(() => {
-    const baseMonday = new Date(2026, 10, 23); // Mon Nov 23, 2026
+    const now = new Date();
+    const diffToMonday = (now.getDay() + 6) % 7;
+    const baseMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
     baseMonday.setDate(baseMonday.getDate() + weekOffset * 7);
 
     const days = [];
@@ -428,6 +430,20 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
             ))}
           </select>
 
+          <button
+            type="button"
+            onClick={() => {
+              const now = new Date();
+              setSelectedYear(now.getFullYear());
+              setSelectedMonth(now.getMonth());
+              setWeekOffset(0);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 font-bold hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors"
+            title="Jump to current month & week"
+          >
+            Today
+          </button>
+
           <span className="font-mono text-slate-400 text-xs pl-1">
             {monthNames[selectedMonth]} {selectedYear}
           </span>
@@ -513,13 +529,16 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
               const badgeLetter = dayType === 'workday' ? 'W' : dayType === 'partial' ? 'P' : 'H';
 
               const isSunday = cell.dayOfWeek === 0;
+              const isToday = cell.dateStr === todayStr;
 
               return (
                 <div
                   key={cell.dateStr + '-' + idx}
                   onClick={() => setActiveDayDate(cell.dateStr)}
                   className={`p-2 min-h-[95px] flex flex-col justify-between cursor-pointer transition-all hover:bg-blue-50/50 dark:hover:bg-slate-800/60 group ${
-                    !cell.isCurrentMonth
+                    isToday
+                      ? 'bg-teal-50/90 dark:bg-teal-950/50 ring-2 ring-inset ring-teal-500 dark:ring-teal-400'
+                      : !cell.isCurrentMonth
                       ? 'bg-slate-50/50 dark:bg-slate-950/40 text-slate-400 dark:text-slate-600'
                       : dayType === 'holiday'
                       ? 'bg-rose-50/20 dark:bg-rose-950/10'
@@ -527,17 +546,26 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span
-                      className={`text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center ${
-                        isSunday
-                          ? 'text-rose-600 font-extrabold'
-                          : cell.isCurrentMonth
-                          ? 'text-slate-800 dark:text-slate-200'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {cell.dayNum}
-                    </span>
+                    <div className="flex items-center space-x-1">
+                      <span
+                        className={`text-xs font-bold rounded-full min-w-[1.25rem] h-5 px-1 flex items-center justify-center ${
+                          isToday
+                            ? 'bg-teal-600 text-white font-extrabold shadow-sm'
+                            : isSunday
+                            ? 'text-rose-600 font-extrabold'
+                            : cell.isCurrentMonth
+                            ? 'text-slate-800 dark:text-slate-200'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {isToday && (
+                        <span className="text-[9px] font-mono font-extrabold uppercase px-1 py-0.2 rounded bg-teal-600 text-white">
+                          Today
+                        </span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
@@ -619,16 +647,23 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
               {weekStripDays.map(d => {
                 const dayType = getDayType(d.dateStr);
                 const badgeLetter = dayType === 'workday' ? '[W]' : dayType === 'partial' ? '[P]' : '[H]';
+                const isToday = d.dateStr === todayStr;
 
                 return (
                   <div
                     key={d.dateStr}
                     onClick={() => setActiveDayDate(d.dateStr)}
-                    className="p-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors"
+                    className={`p-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors ${
+                      isToday ? 'bg-teal-50/90 dark:bg-teal-950/50 ring-2 ring-inset ring-teal-500' : ''
+                    }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">
-                        {d.dayName}
+                      <span
+                        className={`font-bold text-sm ${
+                          isToday ? 'text-teal-700 dark:text-teal-300' : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {d.dayName} {isToday && <span className="text-[9px] uppercase px-1 py-0.5 rounded bg-teal-600 text-white ml-1">Today</span>}
                       </span>
                       <button
                         type="button"

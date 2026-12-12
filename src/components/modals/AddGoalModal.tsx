@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { GoalMetricType, GoalType } from '../../types';
 import { getTodayDateStr, splitEffortIntoTaskDurations } from '../../utils/dateUtils';
-import { formatMinutesDuration } from '../../utils/budgetUtils';
+import { enumerateMonthKeys, formatMinutesDuration } from '../../utils/budgetUtils';
 import { X, Target, RotateCcw, Info } from 'lucide-react';
 
 interface AddGoalModalProps {
@@ -23,7 +23,8 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
   const [targetTasks, setTargetTasks] = useState<string>('20');
   const [cadencePerWeek, setCadencePerWeek] = useState<string>('6');
   const [countInventoryInBudget, setCountInventoryInBudget] = useState<boolean>(false);
-  const [inventoryBudgetMonth, setInventoryBudgetMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [inventoryBudgetFromMonth, setInventoryBudgetFromMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [inventoryBudgetToMonth, setInventoryBudgetToMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
   const [isShadow, setIsShadow] = useState<boolean>(false);
   const [autoPush, setAutoPush] = useState<boolean>(false);
 
@@ -40,7 +41,9 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
     setTargetTasks('');
     setCadencePerWeek('');
     setCountInventoryInBudget(false);
-    setInventoryBudgetMonth(getTodayDateStr().slice(0, 7));
+    const curMonth = getTodayDateStr().slice(0, 7);
+    setInventoryBudgetFromMonth(curMonth);
+    setInventoryBudgetToMonth(curMonth);
     setIsShadow(false);
     setAutoPush(false);
   };
@@ -48,6 +51,10 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const normalizedToMonth =
+      inventoryBudgetToMonth < inventoryBudgetFromMonth
+        ? inventoryBudgetFromMonth
+        : inventoryBudgetToMonth;
 
     addGoal({
       name: name.trim(),
@@ -65,7 +72,9 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
       isShadow,
       autoPush,
       countInventoryInBudget,
-      inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetMonth : undefined
+      inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetFromMonth : undefined,
+      inventoryBudgetFromMonth: countInventoryInBudget ? inventoryBudgetFromMonth : undefined,
+      inventoryBudgetToMonth: countInventoryInBudget ? normalizedToMonth : undefined
     });
 
     handleClearForm();
@@ -267,16 +276,58 @@ export const AddGoalModal: React.FC<AddGoalModalProps> = ({ isOpen, onClose }) =
               <span>Count unscheduled Task Inventory in Monthly Budget</span>
             </label>
             {countInventoryInBudget && (
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Target Budget Month:
-                </span>
-                <input
-                  type="month"
-                  value={inventoryBudgetMonth}
-                  onChange={e => setInventoryBudgetMonth(e.target.value)}
-                  className="px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
-                />
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      From Month:
+                    </label>
+                    <input
+                      type="month"
+                      value={inventoryBudgetFromMonth}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setInventoryBudgetFromMonth(val);
+                        if (val && inventoryBudgetToMonth < val) {
+                          setInventoryBudgetToMonth(val);
+                        }
+                      }}
+                      className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      To Month:
+                    </label>
+                    <input
+                      type="month"
+                      min={inventoryBudgetFromMonth}
+                      value={inventoryBudgetToMonth}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setInventoryBudgetToMonth(
+                          val && val < inventoryBudgetFromMonth ? inventoryBudgetFromMonth : val
+                        );
+                      }}
+                      className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+                {(() => {
+                  const range = enumerateMonthKeys(inventoryBudgetFromMonth, inventoryBudgetToMonth);
+                  if (range.length === 0) return null;
+                  const perMonth =
+                    parsedTargetTasks > 0
+                      ? (parsedTargetTasks / range.length).toFixed(parsedTargetTasks % range.length === 0 ? 0 : 1)
+                      : null;
+                  return (
+                    <p className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
+                      Spreads inventory evenly across <strong>{range.length}</strong> month
+                      {range.length === 1 ? '' : 's'}
+                      {perMonth ? ` (~${perMonth} tasks/month)` : ''}.
+                    </p>
+                  );
+                })()}
               </div>
             )}
           </div>

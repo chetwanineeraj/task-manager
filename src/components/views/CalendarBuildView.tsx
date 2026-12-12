@@ -12,7 +12,8 @@ const MONTH_NAMES = [
 export const CalendarBuildView: React.FC = () => {
   const { dayClassifications, setDayClassification } = usePlanner();
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const todayStr = getTodayDateStr();
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => todayStr.slice(0, 7));
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [lastClickedDate, setLastClickedDate] = useState<string | null>(null);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string>('');
@@ -252,6 +253,7 @@ export const CalendarBuildView: React.FC = () => {
               {monthDateStrings.map((dateStr, idx) => {
                 const dayNum = idx + 1;
                 const isSelected = selectedDates.includes(dateStr);
+                const isToday = dateStr === todayStr;
                 const existingType = resolveDayType(dateStr, dayClassifications);
 
                 return (
@@ -261,6 +263,8 @@ export const CalendarBuildView: React.FC = () => {
                     className={`h-16 p-1.5 rounded-md border text-left flex flex-col justify-between transition-all cursor-pointer relative select-none ${
                       isSelected
                         ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200 font-bold ring-2 ring-indigo-400'
+                        : isToday
+                        ? 'border-teal-500 bg-teal-50/90 dark:bg-teal-950/50 text-teal-900 dark:text-teal-100 ring-2 ring-teal-500'
                         : existingType === 'holiday'
                         ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 text-slate-800 dark:text-slate-200 hover:border-rose-400'
                         : existingType === 'partial'
@@ -269,9 +273,24 @@ export const CalendarBuildView: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className={`text-xs font-mono ${existingType === 'holiday' ? 'text-rose-600 dark:text-rose-400 font-bold' : ''}`}>
-                        {isSelected ? `[${dayNum}]` : dayNum}
-                      </span>
+                      <div className="flex items-center space-x-1">
+                        <span
+                          className={`text-xs font-mono ${
+                            isToday
+                              ? 'px-1 rounded bg-teal-600 text-white font-bold'
+                              : existingType === 'holiday'
+                              ? 'text-rose-600 dark:text-rose-400 font-bold'
+                              : ''
+                          }`}
+                        >
+                          {isSelected ? `[${dayNum}]` : dayNum}
+                        </span>
+                        {isToday && (
+                          <span className="text-[9px] font-mono font-bold uppercase text-teal-700 dark:text-teal-300">
+                            Today
+                          </span>
+                        )}
+                      </div>
                       {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
                     </div>
 

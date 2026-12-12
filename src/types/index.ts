@@ -26,7 +26,9 @@ export interface Goal {
   isShadow?: boolean;
   autoPush?: boolean;
   countInventoryInBudget?: boolean;
-  inventoryBudgetMonth?: string; // YYYY-MM
+  inventoryBudgetMonth?: string; // Legacy single YYYY-MM
+  inventoryBudgetFromMonth?: string; // YYYY-MM (inclusive)
+  inventoryBudgetToMonth?: string; // YYYY-MM (inclusive)
 }
 
 export type TaskItemType = 'regular' | 'routine' | 'reminder';

@@ -341,6 +341,21 @@ export function isTaskScheduledOnDate(
     return matchesRecurrencePattern(startAnchor, task.repeat, dateStr, dayTypeOrMap);
   }
 
+  if (task.itemType === 'reminder') {
+    if (task.reminder?.enabled) {
+      return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
+    }
+    return !taskDate || taskDate === dateStr;
+  }
+
+  // If the task repeats solely via its reminder (no task-level repeat) and sdt was auto-anchored
+  // to effectiveFrom/reminder.date, follow the reminder's recurrence instead of pinning that anchor date.
+  const hasRepeatingReminder = Boolean(task.reminder?.enabled && task.reminder.frequency !== 'once');
+  const anchorDate = task.effectiveFrom || task.reminder?.date;
+  if (hasRepeatingReminder && (!anchorDate || taskDate === anchorDate)) {
+    return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
+  }
+
   if (taskDate === dateStr) return true;
 
   return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
@@ -363,8 +378,19 @@ export function getTaskDurationOnDate(
     return 0;
   }
 
-  if (isReminderForDate(task.reminder, dateStr, dayTypeOrMap) && task.reminder?.durationMinutes > 0) {
-    return task.reminder.durationMinutes;
+  if (isReminderForDate(task.reminder, dateStr, dayTypeOrMap)) {
+    if (task.reminder?.durationMinutes && task.reminder.durationMinutes > 0) {
+      return task.reminder.durationMinutes;
+    }
+    const anchorDate = task.effectiveFrom || task.reminder?.date;
+    if (
+      task.estimatedDuration > 0 &&
+      (!task.repeat || task.repeat === 'none') &&
+      task.reminder?.frequency !== 'once' &&
+      (!taskDate || !anchorDate || taskDate === anchorDate)
+    ) {
+      return task.estimatedDuration;
+    }
   }
   return 0;
 }

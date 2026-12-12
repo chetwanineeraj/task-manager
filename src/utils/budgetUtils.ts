@@ -59,6 +59,33 @@ export interface MonthBudgetPartitions {
 }
 
 /**
+ * Enumerates YYYY-MM keys inclusively from `fromMonth` to `toMonth`.
+ */
+export function enumerateMonthKeys(fromMonth: string, toMonth: string): string[] {
+  const matchFrom = /^(\d{4})-(\d{2})$/.exec(fromMonth.trim());
+  const matchTo = /^(\d{4})-(\d{2})$/.exec(toMonth.trim());
+  if (!matchFrom && !matchTo) return [];
+  const startY = parseInt((matchFrom || matchTo)![1], 10);
+  const startM = parseInt((matchFrom || matchTo)![2], 10);
+  const endY = parseInt((matchTo || matchFrom)![1], 10);
+  const endM = parseInt((matchTo || matchFrom)![2], 10);
+
+  let startTotal = startY * 12 + (startM - 1);
+  let endTotal = endY * 12 + (endM - 1);
+  if (endTotal < startTotal) {
+    endTotal = startTotal;
+  }
+  const months: string[] = [];
+  const limit = Math.min(endTotal, startTotal + 119);
+  for (let idx = startTotal; idx <= limit; idx++) {
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    months.push(`${y}-${String(m).padStart(2, '0')}`);
+  }
+  return months;
+}
+
+/**
  * Formats a minute count cleanly for display (e.g. "12h 30m", "45m", "0m").
  */
 export function formatMinutesDuration(minutes: number): string {
@@ -254,25 +281,50 @@ export function calculateCalendarBudgetForRange(params: {
       }
     }
 
-    // 4. Optional Task Inventory allocation for goals that opted into counting inventory in this month's budget
+    // 4. Optional Task Inventory allocation for goals that opted into counting inventory across a month range
     if (includeInventory) {
       const selectedMonthKey = `${year}-${monthStr}`;
       const defaultMonthKey = getTodayDateStr().slice(0, 7);
-      const inventoryTasks = tasks.filter(
-        t => !t.isPastSnapshot && t.status === 'inventory' && t.estimatedDuration > 0
-      );
+      const inventoryByGoal = new Map<string, Task[]>();
 
-      for (const t of inventoryTasks) {
-        if (!t.goalId) continue;
-        const targetGoal = goalMap.get(t.goalId);
+      tasks
+        .filter(t => !t.isPastSnapshot && t.status === 'inventory' && t.estimatedDuration > 0 && t.goalId)
+        .sort((a, b) => a.order - b.order)
+        .forEach(t => {
+          const list = inventoryByGoal.get(t.goalId!) || [];
+          list.push(t);
+          inventoryByGoal.set(t.goalId!, list);
+        });
+
+      for (const [goalId, goalInventory] of inventoryByGoal.entries()) {
+        const targetGoal = goalMap.get(goalId);
         if (!targetGoal || !targetGoal.goal.countInventoryInBudget) continue;
 
-        const goalBudgetMonth = targetGoal.goal.inventoryBudgetMonth || defaultMonthKey;
-        if (goalBudgetMonth !== selectedMonthKey) continue;
+        const fromMonth =
+          targetGoal.goal.inventoryBudgetFromMonth ||
+          targetGoal.goal.inventoryBudgetMonth ||
+          defaultMonthKey;
+        const toMonth =
+          targetGoal.goal.inventoryBudgetToMonth ||
+          targetGoal.goal.inventoryBudgetMonth ||
+          fromMonth;
+        const monthsRange = enumerateMonthKeys(fromMonth, toMonth);
+        const monthIndex = monthsRange.indexOf(selectedMonthKey);
+        if (monthIndex === -1 || monthsRange.length === 0) continue;
 
-        targetGoal.inventoryMinutes += t.estimatedDuration;
-        targetGoal.totalMinutes += t.estimatedDuration;
-        targetGoal.inventoryCount += 1;
+        const totalTasks = goalInventory.length;
+        const totalMonths = monthsRange.length;
+        const baseCount = Math.floor(totalTasks / totalMonths);
+        const remainder = totalTasks % totalMonths;
+        const countForMonth = baseCount + (monthIndex < remainder ? 1 : 0);
+        const startIdx = monthIndex * baseCount + Math.min(monthIndex, remainder);
+        const allocatedSlice = goalInventory.slice(startIdx, startIdx + countForMonth);
+
+        for (const t of allocatedSlice) {
+          targetGoal.inventoryMinutes += t.estimatedDuration;
+          targetGoal.totalMinutes += t.estimatedDuration;
+          targetGoal.inventoryCount += 1;
+        }
       }
     }
   }

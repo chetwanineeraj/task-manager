@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { Goal, GoalMetricType, GoalType } from '../../types';
 import { getTodayDateStr } from '../../utils/dateUtils';
+import { enumerateMonthKeys } from '../../utils/budgetUtils';
 import { X, Edit3 } from 'lucide-react';
 
 interface EditGoalModalProps {
@@ -11,7 +12,7 @@ interface EditGoalModalProps {
 }
 
 export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, goal }) => {
-  const { updateGoal } = usePlanner();
+  const { updateGoal, tasks } = usePlanner();
 
   const [name, setName] = useState('');
   const [type, setType] = useState<GoalType>('regular');
@@ -26,7 +27,8 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
   const [currentWeeklyCount, setCurrentWeeklyCount] = useState<string>('0');
   const [color, setColor] = useState<string>('#3b82f6');
   const [countInventoryInBudget, setCountInventoryInBudget] = useState<boolean>(false);
-  const [inventoryBudgetMonth, setInventoryBudgetMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [inventoryBudgetFromMonth, setInventoryBudgetFromMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
+  const [inventoryBudgetToMonth, setInventoryBudgetToMonth] = useState<string>(() => getTodayDateStr().slice(0, 7));
   const [isShadow, setIsShadow] = useState<boolean>(false);
   const [autoPush, setAutoPush] = useState<boolean>(false);
 
@@ -45,7 +47,11 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
       setCurrentWeeklyCount(String(goal.currentWeeklyCount ?? 0));
       setColor(goal.color || (goal.type === 'regular' ? '#3b82f6' : '#8b5cf6'));
       setCountInventoryInBudget(Boolean(goal.countInventoryInBudget));
-      setInventoryBudgetMonth(goal.inventoryBudgetMonth || getTodayDateStr().slice(0, 7));
+      const fallbackMonth = getTodayDateStr().slice(0, 7);
+      const fromM = goal.inventoryBudgetFromMonth || goal.inventoryBudgetMonth || fallbackMonth;
+      const toM = goal.inventoryBudgetToMonth || goal.inventoryBudgetMonth || fromM;
+      setInventoryBudgetFromMonth(fromM);
+      setInventoryBudgetToMonth(toM < fromM ? fromM : toM);
       setIsShadow(Boolean(goal.isShadow));
       setAutoPush(Boolean(goal.autoPush));
     }
@@ -53,9 +59,17 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
 
   if (!isOpen || !goal) return null;
 
+  const goalInventoryCount = tasks.filter(
+    t => !t.isPastSnapshot && t.status === 'inventory' && t.goalId === goal.id && t.estimatedDuration > 0
+  ).length;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const normalizedToMonth =
+      inventoryBudgetToMonth < inventoryBudgetFromMonth
+        ? inventoryBudgetFromMonth
+        : inventoryBudgetToMonth;
 
     updateGoal(goal.id, {
       name: name.trim(),
@@ -65,7 +79,9 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
       isShadow,
       autoPush,
       countInventoryInBudget,
-      inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetMonth : undefined,
+      inventoryBudgetMonth: countInventoryInBudget ? inventoryBudgetFromMonth : undefined,
+      inventoryBudgetFromMonth: countInventoryInBudget ? inventoryBudgetFromMonth : undefined,
+      inventoryBudgetToMonth: countInventoryInBudget ? normalizedToMonth : undefined,
       targetUnits: metricType === 'unit_ratio' ? Number(targetUnits) || 100 : undefined,
       currentUnits: metricType === 'unit_ratio' ? Number(currentUnits) || 0 : undefined,
       targetHours: metricType === 'dual_effort_tasks' ? Number(targetHours) || 40 : undefined,
@@ -276,16 +292,58 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
               <span>Count unscheduled Task Inventory in Monthly Budget</span>
             </label>
             {countInventoryInBudget && (
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Target Budget Month:
-                </span>
-                <input
-                  type="month"
-                  value={inventoryBudgetMonth}
-                  onChange={e => setInventoryBudgetMonth(e.target.value)}
-                  className="px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
-                />
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      From Month:
+                    </label>
+                    <input
+                      type="month"
+                      value={inventoryBudgetFromMonth}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setInventoryBudgetFromMonth(val);
+                        if (val && inventoryBudgetToMonth < val) {
+                          setInventoryBudgetToMonth(val);
+                        }
+                      }}
+                      className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                      To Month:
+                    </label>
+                    <input
+                      type="month"
+                      min={inventoryBudgetFromMonth}
+                      value={inventoryBudgetToMonth}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setInventoryBudgetToMonth(
+                          val && val < inventoryBudgetFromMonth ? inventoryBudgetFromMonth : val
+                        );
+                      }}
+                      className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+                {(() => {
+                  const range = enumerateMonthKeys(inventoryBudgetFromMonth, inventoryBudgetToMonth);
+                  if (range.length === 0) return null;
+                  const perMonth =
+                    goalInventoryCount > 0
+                      ? (goalInventoryCount / range.length).toFixed(goalInventoryCount % range.length === 0 ? 0 : 1)
+                      : null;
+                  return (
+                    <p className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
+                      Spreads {goalInventoryCount} inventory task{goalInventoryCount === 1 ? '' : 's'} evenly across{' '}
+                      <strong>{range.length}</strong> month{range.length === 1 ? '' : 's'}
+                      {perMonth ? ` (~${perMonth} tasks/month)` : ''}.
+                    </p>
+                  );
+                })()}
               </div>
             )}
           </div>

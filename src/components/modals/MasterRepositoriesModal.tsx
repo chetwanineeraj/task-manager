@@ -30,9 +30,12 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
   onOpenAddEvent,
   onOpenGoalDeletePrompt
 }) => {
-  const { tasks, goals, routines, dayEvents, deleteTask, deleteRoutine, deleteDayEvent } = usePlanner();
+  const { tasks, goals, routines, dayEvents, deleteTask, deleteTasks, deleteRoutine, deleteDayEvent } = usePlanner();
   const [activeMasterTab, setActiveMasterTab] = useState<MasterRepoTab>(defaultTab);
   const [searchQuery, setSearchQuery] = useState('');
+  const [taskGoalFilter, setTaskGoalFilter] = useState<string>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<string>('all');
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
@@ -41,6 +44,7 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
   useEffect(() => {
     if (isOpen) {
       setActiveMasterTab(defaultTab);
+      setSelectedTaskIds([]);
     }
   }, [isOpen, defaultTab]);
 
@@ -52,10 +56,49 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
 
   const q = searchQuery.toLowerCase();
 
-  const filteredTasks = liveTasks.filter(t =>
-    t.title.toLowerCase().includes(q) ||
-    t.description?.toLowerCase().includes(q)
-  );
+  const filteredTasks = liveTasks.filter(t => {
+    const matchesSearch =
+      t.title.toLowerCase().includes(q) || t.description?.toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    if (taskGoalFilter === '__general__' && t.goalId) return false;
+    if (taskGoalFilter !== 'all' && taskGoalFilter !== '__general__' && t.goalId !== taskGoalFilter) {
+      return false;
+    }
+    if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) return false;
+    return true;
+  });
+
+  const allVisibleSelected =
+    filteredTasks.length > 0 && filteredTasks.every(t => selectedTaskIds.includes(t.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(filteredTasks.map(t => t.id));
+      setSelectedTaskIds(prev => prev.filter(id => !visibleSet.has(id)));
+    } else {
+      setSelectedTaskIds(prev => Array.from(new Set([...prev, ...filteredTasks.map(t => t.id)])));
+    }
+  };
+
+  const toggleSelectTask = (id: string) => {
+    setSelectedTaskIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedTaskIds.length === 0) return;
+    if (window.confirm(`Delete ${selectedTaskIds.length} selected task(s)?`)) {
+      deleteTasks(selectedTaskIds);
+      setSelectedTaskIds([]);
+    }
+  };
+
+  const handleDeleteFilteredGroup = () => {
+    if (filteredTasks.length === 0) return;
+    if (window.confirm(`Delete all ${filteredTasks.length} currently filtered task(s)?`)) {
+      deleteTasks(filteredTasks.map(t => t.id));
+      setSelectedTaskIds([]);
+    }
+  };
 
   const filteredGoals = goals.filter(g =>
     g.name.toLowerCase().includes(q)
@@ -196,27 +239,100 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
         <div className="flex-1 overflow-auto p-6">
           {/* TASK MASTER TABLE */}
           {activeMasterTab === 'tasks' && (
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="p-2.5">Task ID</th>
-                    <th className="p-2.5">Title & Item Type</th>
-                    <th className="p-2.5">Linked Goal</th>
-                    <th className="p-2.5">Duration</th>
-                    <th className="p-2.5">SDT / EDT</th>
-                    <th className="p-2.5">Day-Type Tag</th>
-                    <th className="p-2.5">2-Way Sync</th>
-                    <th className="p-2.5">Status</th>
-                    <th className="p-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
-                  {filteredTasks.map(t => {
-                    const goal = goals.find(g => g.id === t.goalId);
-                    return (
-                      <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="p-2.5 text-slate-500">{t.id}</td>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={taskGoalFilter}
+                    onChange={e => setTaskGoalFilter(e.target.value)}
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="all">All Goals</option>
+                    <option value="__general__">General / No Goal</option>
+                    {goals.map(g => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={taskStatusFilter}
+                    onChange={e => setTaskStatusFilter(e.target.value)}
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="inventory">Inventory</option>
+                    <option value="pending">Pending (Queue)</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                    <option value="skipped">Skipped</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedTaskIds.length > 0 && (
+                    <button
+                      onClick={handleDeleteSelected}
+                      className="flex items-center space-x-1 px-2.5 py-1 rounded font-semibold bg-rose-600 hover:bg-rose-700 text-white"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Selected ({selectedTaskIds.length})</span>
+                    </button>
+                  )}
+                  {(taskGoalFilter !== 'all' || taskStatusFilter !== 'all' || searchQuery.trim()) &&
+                    filteredTasks.length > 1 && (
+                      <button
+                        onClick={handleDeleteFilteredGroup}
+                        className="flex items-center space-x-1 px-2.5 py-1 rounded font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Group ({filteredTasks.length})</span>
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="p-2.5 w-8">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          aria-label="Select all filtered tasks"
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                      </th>
+                      <th className="p-2.5">Task ID</th>
+                      <th className="p-2.5">Title & Item Type</th>
+                      <th className="p-2.5">Linked Goal</th>
+                      <th className="p-2.5">Duration</th>
+                      <th className="p-2.5">SDT / EDT</th>
+                      <th className="p-2.5">Day-Type Tag</th>
+                      <th className="p-2.5">2-Way Sync</th>
+                      <th className="p-2.5">Status</th>
+                      <th className="p-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
+                    {filteredTasks.map(t => {
+                      const goal = goals.find(g => g.id === t.goalId);
+                      const isChecked = selectedTaskIds.includes(t.id);
+                      return (
+                        <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="p-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectTask(t.id)}
+                              aria-label={`Select ${t.title}`}
+                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            />
+                          </td>
+                          <td className="p-2.5 text-slate-500">{t.id}</td>
                         <td className="p-2.5 font-sans font-medium text-slate-900 dark:text-slate-100">
                           {t.title}
                           <span className="block font-mono text-[10px] text-slate-500 uppercase">
@@ -279,8 +395,9 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -349,9 +466,9 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
           )}
 
           {/* ROUTINE MASTER TABLE */}
@@ -404,9 +521,9 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
           )}
 
           {/* EVENT MASTER TABLE */}
@@ -464,9 +581,9 @@ export const MasterRepositoriesModal: React.FC<MasterRepositoriesModalProps> = (
                       </td>
                     </tr>
                   )}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
           )}
         </div>
       </div>
