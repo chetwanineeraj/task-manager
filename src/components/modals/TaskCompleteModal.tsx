@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Task } from '../../types';
 import { CheckCircle2, Clock, Repeat, X } from 'lucide-react';
 import { usePlanner } from '../../context/PlannerContext';
-import { getTodayDateStr, isTaskRepeating } from '../../utils/dateUtils';
+import { getTaskLegsTotalMinutes, getTodayDateStr, isTaskRepeating } from '../../utils/dateUtils';
 
 interface TaskCompleteModalProps {
   isOpen: boolean;
@@ -13,10 +13,25 @@ interface TaskCompleteModalProps {
 export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, onClose, task }) => {
   const { completeTask, goals } = usePlanner();
   const [actualMinutes, setActualMinutes] = useState<number>(45);
+  const [endTimestampMs, setEndTimestampMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     if (task) {
-      setActualMinutes(task.estimatedDuration || task.reminder?.durationMinutes || 0);
+      const nowMs = Date.now();
+      setEndTimestampMs(nowMs);
+      const hasLegs = Boolean((task.timeLegs && task.timeLegs.length > 0) || task.activeLegStartedAt);
+      if (hasLegs) {
+        setActualMinutes(getTaskLegsTotalMinutes(task, nowMs));
+      } else if (task.startedAt) {
+        const startMs = new Date(task.startedAt).getTime();
+        if (!Number.isNaN(startMs)) {
+          setActualMinutes(Math.max(0, Math.round((nowMs - startMs) / 60000)));
+          return;
+        }
+        setActualMinutes(task.estimatedDuration || task.reminder?.durationMinutes || 0);
+      } else {
+        setActualMinutes(task.estimatedDuration || task.reminder?.durationMinutes || 0);
+      }
     }
   }, [task]);
 
@@ -25,6 +40,14 @@ export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, on
   const linkedGoal = goals.find(g => g.id === task.goalId);
   const repeating = isTaskRepeating(task);
   const todayStr = getTodayDateStr();
+  const formatStamp = (isoOrMs?: string | number) => {
+    if (!isoOrMs) return '--';
+    const d = new Date(isoOrMs);
+    if (Number.isNaN(d.getTime())) return String(isoOrMs);
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  const legsTotal = getTaskLegsTotalMinutes(task, endTimestampMs);
+  const hasLegs = Boolean((task.timeLegs && task.timeLegs.length > 0) || task.activeLegStartedAt);
 
   const handleConfirm = () => {
     completeTask(task.id, actualMinutes, todayStr);
@@ -64,6 +87,20 @@ export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, on
           </div>
 
           <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700/80 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700 pb-2">
+              <span>
+                Start: <strong className="text-slate-900 dark:text-white">{formatStamp(task.startedAt)}</strong>
+              </span>
+              <span>
+                End: <strong className="text-emerald-700 dark:text-emerald-400">{formatStamp(endTimestampMs)}</strong>
+              </span>
+            </div>
+            {hasLegs && (
+              <div className="text-[11px] font-mono text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/30 px-2 py-1 rounded">
+                Play/Pause Legs: {task.timeLegs?.length || 0} completed
+                {task.activeLegStartedAt ? ' + 1 active' : ''} &bull; Total: <strong>{legsTotal}m</strong>
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center">
                 <Clock className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
@@ -77,11 +114,13 @@ export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, on
               type="number"
               min="0"
               value={actualMinutes}
-              onChange={e => setActualMinutes(parseInt(e.target.value) || 0)}
+              onChange={e => setActualMinutes(parseInt(e.target.value, 10) || 0)}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             />
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              This logged time will automatically roll up into linked Goal's Effort & % Completion.
+              {task.isEmptyTimeTask
+                ? 'Empty Time will be logged and returned to the queue.'
+                : "Prefilled from Play/Pause legs or Start → End difference (editable). Rolls up into linked Goal's Effort & % Completion."}
             </p>
           </div>
 

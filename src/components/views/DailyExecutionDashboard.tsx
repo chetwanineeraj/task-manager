@@ -4,6 +4,7 @@ import { Task } from '../../types';
 import {
   parseTimeToMinutes,
   formatTime12Hour,
+  getTaskLegsTotalMinutes,
   isDateInEffectiveRange,
   isReminderForDate,
   isEventForDate,
@@ -88,6 +89,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     promoteTaskToFocus,
     returnTaskToQueue,
     returnTaskToInventory,
+    startTaskLeg,
+    pauseTaskLeg,
     addNote,
     notes,
     gapLogs,
@@ -100,30 +103,26 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   const [quickNoteText, setQuickNoteText] = useState<string>('');
   const [noteSavedToast, setNoteSavedToast] = useState<boolean>(false);
 
-  // Live Timer for Current Task
-  const [timerRunning, setTimerRunning] = useState<boolean>(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  // Periodic minute ticker to update displayed elapsed minutes when a Play/Pause leg is active
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const hasRunningLeg = Boolean(
+    currentTask?.activeLegStartedAt || concurrentFocusTasks.some(t => Boolean(t.activeLegStartedAt))
+  );
 
   useEffect(() => {
-    let interval: any;
-    if (timerRunning) {
-      interval = setInterval(() => {
-        setElapsedSeconds(prev => prev + 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [timerRunning]);
+    if (!hasRunningLeg) return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15000);
+    return () => window.clearInterval(interval);
+  }, [hasRunningLeg]);
 
-  // Reset timer if current task changes
-  useEffect(() => {
-    setElapsedSeconds(0);
-    setTimerRunning(false);
-  }, [currentTask?.id]);
-
-  const formatTimer = (totalSec: number) => {
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const formatLegClock = (iso?: string) => {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
   const currentGoal = goals.find(g => g.id === currentTask?.goalId);
@@ -486,49 +485,57 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>[↩ Queue]</span>
                   </button>
-                  <button
-                    onClick={() => returnTaskToInventory(currentTask.id)}
-                    className="flex items-center space-x-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-semibold border border-indigo-200 dark:border-indigo-900/50 transition-colors"
-                    title="Move task back to Task Inventory"
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    <span>[📦 Inventory]</span>
-                  </button>
-                  <button
-                    onClick={() => deleteTask(currentTask.id)}
-                    className="flex items-center space-x-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/50 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>[Delete]</span>
-                  </button>
-
-                  {/* Live Stopwatch / Timer */}
-                  <div className="sm:ml-auto flex items-center space-x-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
-                      {formatTimer(elapsedSeconds)}
-                    </span>
-                    <button
-                      onClick={() => setTimerRunning(!timerRunning)}
-                      className={`p-1 rounded text-white ${
-                        timerRunning ? 'bg-amber-500 hover:bg-amber-600' : 'bg-blue-600 hover:bg-blue-700'
-                      }`}
-                      title={timerRunning ? 'Pause live timer' : 'Start live timer'}
-                    >
-                      {timerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                    </button>
-                    {elapsedSeconds > 0 && (
+                  {!currentTask.isEmptyTimeTask && (
+                    <>
                       <button
-                        onClick={() => {
-                          setTimerRunning(false);
-                          setElapsedSeconds(0);
-                        }}
-                        className="p-1 rounded text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white"
-                        title="Reset timer"
+                        onClick={() => returnTaskToInventory(currentTask.id)}
+                        className="flex items-center space-x-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-semibold border border-indigo-200 dark:border-indigo-900/50 transition-colors"
+                        title="Move task back to Task Inventory"
                       >
-                        <RotateCcw className="w-3 h-3" />
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>[📦 Inventory]</span>
                       </button>
-                    )}
-                  </div>
+                      <button
+                        onClick={() => deleteTask(currentTask.id)}
+                        className="flex items-center space-x-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/50 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>[Delete]</span>
+                      </button>
+                    </>
+                  )}
+
+                  {/* Play / Pause Time Leg Logger */}
+                  {(() => {
+                    const totalLegMins = getTaskLegsTotalMinutes(currentTask, nowMs);
+                    const isRunningLeg = Boolean(currentTask.activeLegStartedAt);
+                    return (
+                      <div className="sm:ml-auto flex items-center space-x-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                        <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
+                          {totalLegMins}m logged
+                        </span>
+                        {isRunningLeg ? (
+                          <button
+                            onClick={() => pauseTaskLeg(currentTask.id)}
+                            className="flex items-center space-x-1 px-2 py-1 rounded text-white text-[11px] font-semibold bg-amber-500 hover:bg-amber-600"
+                            title="Pause and save current leg"
+                          >
+                            <Pause className="w-3 h-3" />
+                            <span>Pause</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => startTaskLeg(currentTask.id)}
+                            className="flex items-center space-x-1 px-2 py-1 rounded text-white text-[11px] font-semibold bg-blue-600 hover:bg-blue-700"
+                            title="Log start time for a work leg"
+                          >
+                            <Play className="w-3 h-3" />
+                            <span>Start</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Task Metadata */}
@@ -572,17 +579,44 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     {currentTask.description || 'No detailed instructions provided.'}
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    <span>
-                      Pushed: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.pushedToActiveAt)}</strong>
-                    </span>
-                    <span>
-                      Started: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.startedAt)}</strong>
-                    </span>
-                    {currentTask.completedAt && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <span>
-                        Completed: <strong className="text-emerald-700 dark:text-emerald-400">{currentTask.completedAt}</strong>
+                        Started: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.startedAt)}</strong>
                       </span>
+                      {currentTask.endedAt && (
+                        <span>
+                          Ended: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.endedAt)}</strong>
+                        </span>
+                      )}
+                      <span>
+                        Logged Legs: <strong className="text-blue-700 dark:text-blue-400">{getTaskLegsTotalMinutes(currentTask, nowMs)}m</strong>
+                        {currentTask.activeLegStartedAt && (
+                          <span className="ml-1 text-amber-600 dark:text-amber-400">(active since {formatIsoStamp(currentTask.activeLegStartedAt)})</span>
+                        )}
+                      </span>
+                      {currentTask.completedAt && (
+                        <span>
+                          Completed: <strong className="text-emerald-700 dark:text-emerald-400">{currentTask.completedAt}</strong>
+                        </span>
+                      )}
+                    </div>
+                    {((currentTask.timeLegs && currentTask.timeLegs.length > 0) || currentTask.activeLegStartedAt) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {currentTask.timeLegs?.map((leg, idx) => (
+                          <span
+                            key={`${leg.start}-${idx}`}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px]"
+                          >
+                            {formatIsoStamp(leg.start)}→{formatIsoStamp(leg.end)} ({leg.minutes}m)
+                          </span>
+                        ))}
+                        {currentTask.activeLegStartedAt && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 font-mono text-[10px]">
+                            {formatIsoStamp(currentTask.activeLegStartedAt)}→Now
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -718,7 +752,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
                         <span>
-                          {formatTime12Hour(ct.sdt)} ({ct.estimatedDuration}m) &bull; Started: {formatIsoStamp(ct.startedAt || ct.pushedToActiveAt)}
+                          {formatTime12Hour(ct.sdt)} ({ct.estimatedDuration}m) &bull; Started: {formatIsoStamp(ct.startedAt)} &bull; Logged: {getTaskLegsTotalMinutes(ct, nowMs)}m
                         </span>
                         <div className="flex items-center gap-1.5 font-sans">
                           <button
@@ -984,7 +1018,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
             {/* 1. CURRENT FOCUS CARD AT TOP OF QUEUE */}
             {currentTask && (
-              <div className="p-2.5 rounded-lg border-2 border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 shadow-sm">
+              <div className={`p-2.5 rounded-lg border-2 shadow-sm ${
+                currentTask.isEmptyTimeTask
+                  ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
+                  : 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+              }`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
                     <span className="font-bold text-blue-700 dark:text-blue-300 shrink-0">#1</span>
@@ -994,34 +1032,40 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           {currentTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-blue-200 text-blue-900 dark:bg-blue-900 dark:text-blue-200 px-1.5 py-0.2 rounded uppercase font-bold">
-                          Current Focus
+                          {currentTask.isEmptyTimeTask ? 'Empty Fallback' : 'Current Focus'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-blue-600 dark:text-blue-400 font-mono">{formatTime12Hour(currentTask.sdt)}</span>
                         <span>&bull; {currentTask.estimatedDuration}m</span>
-                        <span>&bull; Tag: {currentTask.dayTypeTag}</span>
+                        <span>&bull; {getTaskLegsTotalMinutes(currentTask, nowMs)}m logged</span>
                         {currentTask.pushToCalendar && <span>&bull; ⇄ Sync</span>}
                       </div>
                     </div>
                   </div>
                   {/* Move Down button on Current Task */}
-                  <div className="flex items-center space-x-0.5 shrink-0">
-                    <button
-                      onClick={() => moveTaskDown(currentTask.id)}
-                      title="Move Down in Queue (Switch Active Focus)"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {!currentTask.isEmptyTimeTask && (
+                    <div className="flex items-center space-x-0.5 shrink-0">
+                      <button
+                        onClick={() => moveTaskDown(currentTask.id)}
+                        title="Move Down in Queue (Switch Active Focus)"
+                        className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {/* 2. Up Next Item highlighted */}
             {upNextTask && (
-              <div className="p-2.5 rounded-lg border-2 border-emerald-400/80 dark:border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/30">
+              <div className={`p-2.5 rounded-lg border-2 ${
+                upNextTask.isEmptyTimeTask
+                  ? 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                  : 'border-emerald-400/80 dark:border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/30'
+              }`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
                     <span className="font-bold text-emerald-700 dark:text-emerald-300 shrink-0">#2</span>
@@ -1031,33 +1075,39 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           {upNextTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-emerald-200 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 px-1.5 py-0.2 rounded uppercase font-bold">
-                          Up Next
+                          {upNextTask.isEmptyTimeTask ? 'Always-On Fallback' : 'Up Next'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-emerald-600 dark:text-emerald-400 font-mono">{formatTime12Hour(upNextTask.sdt)}</span>
                         <span>&bull; {upNextTask.estimatedDuration}m</span>
-                        <span>&bull; Tag: {upNextTask.dayTypeTag}</span>
+                        {getTaskLegsTotalMinutes(upNextTask, nowMs) > 0 && (
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">&bull; {getTaskLegsTotalMinutes(upNextTask, nowMs)}m logged</span>
+                        )}
                         {upNextTask.pushToCalendar && <span>&bull; ⇄ Sync</span>}
                       </div>
                     </div>
                   </div>
                   {/* Move Up & Down Buttons for Up Next */}
                   <div className="flex items-center space-x-0.5 shrink-0">
-                    <button
-                      onClick={() => moveTaskUp(upNextTask.id)}
-                      title="Move Up (Promote to Current Focus)"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => moveTaskDown(upNextTask.id)}
-                      title="Move Down in Queue"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
+                    {!upNextTask.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => moveTaskUp(upNextTask.id)}
+                          title="Move Up (Promote to Current Focus)"
+                          className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => moveTaskDown(upNextTask.id)}
+                          title="Move Down in Queue"
+                          className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => promoteTaskToFocus(upNextTask.id)}
                       title="Promote directly to focus"
@@ -1109,7 +1159,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             {nextInQueue.map((task, idx) => (
               <div
                 key={task.id}
-                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+                className={`p-2.5 rounded-lg border transition-colors ${
+                  task.isEmptyTimeTask
+                    ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
@@ -1117,19 +1171,29 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       #{idx + 3}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
-                        {task.title}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
+                          {task.title}
+                        </span>
+                        {task.isEmptyTimeTask && (
+                          <span className="text-[9px] font-mono bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.2 rounded uppercase font-bold">
+                            Empty Fallback
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-slate-700 dark:text-slate-300 font-mono">{formatTime12Hour(task.sdt)}</span>
                         <span>&bull; {task.estimatedDuration}m</span>
+                        {getTaskLegsTotalMinutes(task, nowMs) > 0 && (
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">• {getTaskLegsTotalMinutes(task, nowMs)}m logged</span>
+                        )}
                         {task.itemType === 'reminder' && (
                           <span className="text-rose-600 font-semibold">• 🚨 Urgent Reminder</span>
                         )}
                         {task.isShadow && (
                           <span className="text-violet-600 font-semibold">• Shadow</span>
                         )}
-                        {task.estimatedDuration === 0 && (
+                        {task.estimatedDuration === 0 && !task.isEmptyTimeTask && (
                           <span className="text-blue-500 font-semibold">• (0m Checkpoint)</span>
                         )}
                         {task.pushToCalendar && <span>&bull; ⇄ Sync</span>}
@@ -1138,20 +1202,24 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </div>
                   {/* Move Up, Move Down, Promote, Delete */}
                   <div className="flex items-center space-x-0.5 font-sans">
-                    <button
-                      onClick={() => moveTaskUp(task.id)}
-                      title="Move Up in Queue"
-                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => moveTaskDown(task.id)}
-                      title="Move Down in Queue"
-                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                    </button>
+                    {!task.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => moveTaskUp(task.id)}
+                          title="Move Up in Queue"
+                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => moveTaskDown(task.id)}
+                          title="Move Down in Queue"
+                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => promoteTaskToFocus(task.id)}
                       title="Promote to focus (runs simultaneously if one task is Shadow)"
@@ -1159,20 +1227,24 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     >
                       <Play className="w-3 h-3" />
                     </button>
-                    <button
-                      onClick={() => returnTaskToInventory(task.id)}
-                      title="Move back to Task Inventory"
-                      className="p-1 text-slate-400 hover:text-indigo-600"
-                    >
-                      <Archive className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => deleteTask(task.id)}
-                      title="Remove"
-                      className="p-1 text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                    {!task.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => returnTaskToInventory(task.id)}
+                          title="Move back to Task Inventory"
+                          className="p-1 text-slate-400 hover:text-indigo-600"
+                        >
+                          <Archive className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => deleteTask(task.id)}
+                          title="Remove"
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

@@ -356,6 +356,7 @@ function isEventForDate(ev, targetDate, dayType) {
 }
 
 function isTaskScheduledOnDate(task, dateStr, dayType) {
+  if (task.isEmptyTimeTask) return false;
   if (task.status === "inventory" || task.status === "archived") return false;
   if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
 
@@ -765,6 +766,33 @@ async function addNoteToActiveTaskFromIphone(token, gistId, noteText) {
   return { note: newNote, activeTask, activeGoal };
 }
 
+function getTaskScheduleMinutesWidget(task) {
+  if (task.sdt && task.sdt.trim()) {
+    const timePart = (task.sdt.split(" ")[1] || task.sdt.split("T")[1] || "").trim();
+    if (timePart) {
+      const p = parseTimeParts(timePart, 10, 0);
+      return p.hour * 60 + p.minute;
+    }
+  }
+  if (task.reminder && task.reminder.enabled && task.reminder.time) {
+    const p = parseTimeParts(task.reminder.time, 10, 0);
+    return p.hour * 60 + p.minute;
+  }
+  return 24 * 60 + (task.order || 0);
+}
+
+function compareQueueTasksWidget(a, b) {
+  if (Boolean(a.isEmptyTimeTask) !== Boolean(b.isEmptyTimeTask)) {
+    return a.isEmptyTimeTask ? 1 : -1;
+  }
+  if (a.manualOrderPinned || b.manualOrderPinned) {
+    return (a.order || 0) - (b.order || 0);
+  }
+  const timeDiff = getTaskScheduleMinutesWidget(a) - getTaskScheduleMinutesWidget(b);
+  if (timeDiff !== 0) return timeDiff;
+  return (a.order || 0) - (b.order || 0);
+}
+
 function deriveSummary(payload) {
   const todayStr = formatDateYMD(new Date());
   const dayType = resolveDayType(todayStr, payload.dayClassifications || {});
@@ -793,9 +821,16 @@ function deriveSummary(payload) {
   );
   const pendingCandidates = liveTasks
     .filter(t => t.status === "pending" && isEligibleToday(t))
-    .sort((a, b) => a.order - b.order);
+    .sort(compareQueueTasksWidget);
 
-  const currentTask = activeFocusCandidates[0] || pendingCandidates[0] || null;
+  const realActive = activeFocusCandidates.find(t => !t.isEmptyTimeTask);
+  const realPending = pendingCandidates.find(t => !t.isEmptyTimeTask);
+  const emptyFallback =
+    activeFocusCandidates.find(t => t.isEmptyTimeTask) ||
+    pendingCandidates.find(t => t.isEmptyTimeTask) ||
+    null;
+
+  const currentTask = realActive || realPending || emptyFallback;
   const concurrentFocusTasks = activeFocusCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const remainingPending = pendingCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const upNextTask = remainingPending[0] || null;
@@ -868,9 +903,10 @@ async function pushInventoryTaskToQueue(token, gistId, taskId) {
   }
 
   const maxOrder = tasks
-    .filter(t => !t.isPastSnapshot && (t.status === "pending" || t.status === "in_progress"))
+    .filter(t => !t.isPastSnapshot && !t.isEmptyTimeTask && (t.status === "pending" || t.status === "in_progress"))
     .reduce((m, t) => Math.max(m, t.order || 0), 0);
 
+  const nowIso = new Date().toISOString();
   const sdt = (target.sdt && target.sdt.trim()) || `${todayStr} 10:00`;
   const edt = (target.edt && target.edt.trim()) || computeEndDateTime(sdt, target.estimatedDuration);
 
@@ -880,9 +916,12 @@ async function pushInventoryTaskToQueue(token, gistId, taskId) {
           ...t,
           status: "pending",
           order: maxOrder + 1,
+          manualOrderPinned: false,
           sdt,
           edt,
-          lastUpdated: new Date().toISOString()
+          startedAt: nowIso,
+          activeLegStartedAt: undefined,
+          lastUpdated: nowIso
         }
       : t
   );
@@ -921,11 +960,52 @@ async function completeTaskInGist(token, gistId, taskId) {
   const timePart = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const completedStamp = `${dateStr} ${timePart}`;
   const nowIso = now.toISOString();
-  const loggedDuration = target.estimatedDuration || (target.reminder && target.reminder.durationMinutes) || 0;
+  const existingLegs = Array.isArray(target.timeLegs) ? [...target.timeLegs] : [];
+  if (target.activeLegStartedAt) {
+    const startMs = new Date(target.activeLegStartedAt).getTime();
+    const legMins = Number.isNaN(startMs) ? 0 : Math.max(0, Math.round((now.getTime() - startMs) / 60000));
+    existingLegs.push({ start: target.activeLegStartedAt, end: nowIso, minutes: legMins });
+  }
+  const legsSum = existingLegs.reduce((s, l) => s + (l.minutes || 0), 0);
+  let elapsedFromStart = 0;
+  if (target.startedAt) {
+    const sMs = new Date(target.startedAt).getTime();
+    if (!Number.isNaN(sMs)) elapsedFromStart = Math.max(0, Math.round((now.getTime() - sMs) / 60000));
+  }
+  const loggedDuration =
+    legsSum > 0
+      ? legsSum
+      : elapsedFromStart > 0
+      ? elapsedFromStart
+      : target.estimatedDuration || (target.reminder && target.reminder.durationMinutes) || 0;
   const repeating = isTaskRepeating(target);
 
   const updatedTasks = tasks.map(t => {
     if (t.id !== target.id) return t;
+    if (t.isEmptyTimeTask) {
+      const completionLogs = [
+        ...(t.completionLogs || []),
+        {
+          date: dateStr,
+          loggedMinutes: loggedDuration,
+          completedAt: completedStamp,
+          startedAt: t.startedAt,
+          endedAt: nowIso,
+          timeLegs: existingLegs.length > 0 ? existingLegs : undefined
+        }
+      ];
+      return {
+        ...t,
+        status: "pending",
+        order: 999999,
+        timeLegs: [],
+        activeLegStartedAt: undefined,
+        startedAt: nowIso,
+        endedAt: nowIso,
+        completionLogs,
+        lastUpdated: nowIso
+      };
+    }
     if (repeating) {
       const completedDates = Array.from(new Set([...(t.completedDates || []), dateStr]));
       const completionLogs = [
@@ -934,8 +1014,9 @@ async function completeTaskInGist(token, gistId, taskId) {
           date: dateStr,
           loggedMinutes: loggedDuration,
           completedAt: completedStamp,
-          pushedToActiveAt: t.pushedToActiveAt,
-          startedAt: t.startedAt || t.pushedToActiveAt
+          startedAt: t.startedAt,
+          endedAt: nowIso,
+          timeLegs: existingLegs.length > 0 ? existingLegs : undefined
         }
       ];
       return {
@@ -943,6 +1024,8 @@ async function completeTaskInGist(token, gistId, taskId) {
         status: t.status === "in_progress" ? "pending" : t.status,
         completedDates,
         completionLogs,
+        endedAt: nowIso,
+        activeLegStartedAt: undefined,
         lastUpdated: nowIso
       };
     }
@@ -950,7 +1033,10 @@ async function completeTaskInGist(token, gistId, taskId) {
       ...t,
       status: "completed",
       loggedTimeMinutes: loggedDuration,
-      startedAt: t.startedAt || t.pushedToActiveAt,
+      startedAt: t.startedAt,
+      endedAt: nowIso,
+      timeLegs: existingLegs.length > 0 ? existingLegs : t.timeLegs,
+      activeLegStartedAt: undefined,
       completedAt: completedStamp,
       lastUpdated: nowIso
     };
@@ -1012,14 +1098,29 @@ async function returnTaskToQueueInGist(token, gistId, taskId) {
   const payload = await fetchPlannerData(token, gistId);
   const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
   const maxOrder = tasks
-    .filter(t => !t.isPastSnapshot && (t.status === "pending" || t.status === "in_progress"))
+    .filter(t => !t.isPastSnapshot && !t.isEmptyTimeTask && (t.status === "pending" || t.status === "in_progress"))
     .reduce((m, t) => Math.max(m, t.order || 0), 0);
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
   let movedTask = null;
   const updatedTasks = tasks.map(t => {
     if (t.id === taskId && !t.isPastSnapshot) {
       movedTask = t;
-      return { ...t, status: "pending", order: maxOrder + 1, lastUpdated: nowIso };
+      const legs = Array.isArray(t.timeLegs) ? [...t.timeLegs] : [];
+      if (t.activeLegStartedAt) {
+        const sMs = new Date(t.activeLegStartedAt).getTime();
+        const mins = Number.isNaN(sMs) ? 0 : Math.max(0, Math.round((now.getTime() - sMs) / 60000));
+        legs.push({ start: t.activeLegStartedAt, end: nowIso, minutes: mins });
+      }
+      return {
+        ...t,
+        status: "pending",
+        order: t.isEmptyTimeTask ? 999999 : maxOrder + 1,
+        startedAt: nowIso,
+        timeLegs: legs,
+        activeLegStartedAt: undefined,
+        lastUpdated: nowIso
+      };
     }
     return t;
   });
@@ -1069,7 +1170,6 @@ async function promoteTaskToFocusInGist(token, gistId, taskId) {
       promotedEntry = {
         ...t,
         status: "in_progress",
-        pushedToActiveAt: t.pushedToActiveAt || nowIso,
         startedAt: nowIso,
         lastUpdated: nowIso
       };

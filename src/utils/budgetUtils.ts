@@ -107,6 +107,41 @@ export function formatMinutesAsHours(minutes: number): string {
 }
 
 /**
+ * Computes total scheduled minutes allocated on a single calendar date across tasks, routines, and day events.
+ */
+export function getDateAllocatedMinutes(
+  dateStr: string,
+  dayType: DayType,
+  tasks: Task[],
+  routines: Routine[],
+  dayEvents: DayEvent[]
+): number {
+  let total = 0;
+
+  for (const task of tasks) {
+    if (task.isPastSnapshot || task.isEmptyTimeTask || task.status === 'archived') continue;
+    if (isTaskSkippedOnDate(task, dateStr)) continue;
+    if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
+    total += getTaskDurationOnDate(task, dateStr, dayType);
+  }
+
+  for (const routine of routines) {
+    if (routine.isPastSnapshot || routine.defaultDuration <= 0) continue;
+    if (!isRoutineScheduledOnDate(routine, dateStr, dayType)) continue;
+    total += routine.defaultDuration;
+  }
+
+  for (const evt of dayEvents) {
+    if (evt.isPastSnapshot || evt.duration <= 0) continue;
+    if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
+    if (!isEventForDate(evt, dateStr, dayType)) continue;
+    total += evt.duration;
+  }
+
+  return total;
+}
+
+/**
  * Determines whether the selected month is past, current, or future relative to `referenceDate`,
  * and returns day ranges for Already Passed (including today) and Remaining Days (excluding today).
  */

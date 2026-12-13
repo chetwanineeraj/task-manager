@@ -14,7 +14,8 @@ import {
   RotateCcw,
   Cloud,
   Database,
-  StickyNote
+  StickyNote,
+  Activity
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -56,6 +57,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'month', label: 'Month', icon: <CalendarRange className="w-4 h-4" /> },
     { id: 'budget', label: 'Budget', icon: <PieChart className="w-4 h-4" /> },
     { id: 'cal', label: 'Cal', icon: <Calendar className="w-4 h-4" /> },
+    { id: 'audit', label: 'Time Log', icon: <Activity className="w-4 h-4" /> },
     { id: 'notes', label: 'Notes', icon: <StickyNote className="w-4 h-4" /> }
   ];
 
@@ -92,6 +94,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <option value="month">Month Operational Rollup & Build</option>
               <option value="budget">Future Month Budget (Month View #2)</option>
               <option value="cal">Visual Calendar (Google Cal Style)</option>
+              <option value="audit">Time Audit &amp; Logging Report</option>
               <option value="notes">Notes &amp; Audit Trail</option>
             </select>
           </div>
