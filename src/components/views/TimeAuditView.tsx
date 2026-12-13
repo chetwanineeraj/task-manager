@@ -72,6 +72,7 @@ export const TimeAuditView: React.FC = () => {
           elapsedMinutes: dailyAudit.elapsedMinutes,
           actualLoggedMinutes: dailyAudit.actualLoggedMinutes,
           emptyTimeMinutes: dailyAudit.emptyTimeMinutes,
+          explicitEmptyTimeMinutes: dailyAudit.explicitEmptyTimeMinutes,
           silentUnloggedMinutes: dailyAudit.silentUnloggedMinutes,
           passedWithoutProperLoggingMinutes: dailyAudit.passedWithoutProperLoggingMinutes,
           loggedPctOfElapsed: dailyAudit.loggedPctOfElapsed
@@ -84,9 +85,9 @@ export const TimeAuditView: React.FC = () => {
     activeTotals.elapsedMinutes > 0
       ? Math.min(100, (activeTotals.actualLoggedMinutes / activeTotals.elapsedMinutes) * 100)
       : 0;
-  const emptyPct =
+  const explicitEmptyPct =
     activeTotals.elapsedMinutes > 0
-      ? Math.min(100 - actualPct, (activeTotals.emptyTimeMinutes / activeTotals.elapsedMinutes) * 100)
+      ? Math.min(100 - actualPct, (activeTotals.explicitEmptyTimeMinutes / activeTotals.elapsedMinutes) * 100)
       : 0;
 
   const renderDayRows = (days: DayAuditSummary[]) => (
@@ -97,9 +98,9 @@ export const TimeAuditView: React.FC = () => {
             <tr>
               <th className="px-4 py-2.5 font-bold">Date</th>
               <th className="px-4 py-2.5 font-bold">Elapsed</th>
-              <th className="px-4 py-2.5 font-bold text-emerald-700 dark:text-emerald-400">Actual Logged</th>
-              <th className="px-4 py-2.5 font-bold text-amber-700 dark:text-amber-400">Empty Time</th>
-              <th className="px-4 py-2.5 font-bold text-rose-700 dark:text-rose-400">Passed Unproperly Logged</th>
+              <th className="px-4 py-2.5 font-bold text-emerald-700 dark:text-emerald-400">Play-Logged</th>
+              <th className="px-4 py-2.5 font-bold text-amber-700 dark:text-amber-400">Explicit Empty</th>
+              <th className="px-4 py-2.5 font-bold text-rose-700 dark:text-rose-400">Total Empty (Not Play-Logged)</th>
               <th className="px-4 py-2.5 font-bold">Efficiency</th>
             </tr>
           </thead>
@@ -133,12 +134,12 @@ export const TimeAuditView: React.FC = () => {
                     {formatMinutesDuration(day.actualLoggedMinutes)}
                   </td>
                   <td className="px-4 py-2.5 font-mono text-amber-700 dark:text-amber-400">
-                    {formatMinutesDuration(day.emptyTimeMinutes)}
+                    {formatMinutesDuration(day.explicitEmptyTimeMinutes)}
                   </td>
                   <td className="px-4 py-2.5 font-mono font-bold text-rose-700 dark:text-rose-400">
-                    {formatMinutesDuration(day.passedWithoutProperLoggingMinutes)}
+                    {formatMinutesDuration(day.emptyTimeMinutes)}
                     <span className="ml-1 text-[10px] font-normal text-slate-400">
-                      ({formatMinutesDuration(day.silentUnloggedMinutes)} silent)
+                      ({formatMinutesDuration(day.silentUnloggedMinutes)} un-played)
                     </span>
                   </td>
                   <td className="px-4 py-2.5 font-mono">
@@ -295,40 +296,40 @@ export const TimeAuditView: React.FC = () => {
 
         <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/60 shadow-sm">
           <div className="flex items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
-            <span>Actual Spent Logged</span>
+            <span>Play-Button Logged</span>
             <CheckCircle2 className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-extrabold font-mono text-emerald-700 dark:text-emerald-400">
             {formatMinutesDuration(activeTotals.actualLoggedMinutes)}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            {activeTotals.loggedPctOfElapsed.toFixed(1)}% of elapsed (excludes Empty Time)
+            {activeTotals.loggedPctOfElapsed.toFixed(1)}% of elapsed (excludes Empty &amp; un-played)
           </p>
         </div>
 
         <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 shadow-sm">
           <div className="flex items-center justify-between text-xs font-bold text-amber-700 dark:text-amber-400">
-            <span>Empty Time Logged</span>
+            <span>Explicit Empty Time</span>
             <PauseCircle className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-extrabold font-mono text-amber-700 dark:text-amber-400">
-            {formatMinutesDuration(activeTotals.emptyTimeMinutes)}
+            {formatMinutesDuration(activeTotals.explicitEmptyTimeMinutes)}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            Explicitly captured via Empty Time fallback
+            Captured on the Empty Time fallback task
           </p>
         </div>
 
         <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 shadow-sm">
           <div className="flex items-center justify-between text-xs font-bold text-rose-700 dark:text-rose-400">
-            <span>Passed Without Proper Logging</span>
+            <span>Total Empty (Not Play-Logged)</span>
             <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="mt-2 text-2xl font-extrabold font-mono text-rose-700 dark:text-rose-400">
-            {formatMinutesDuration(activeTotals.passedWithoutProperLoggingMinutes)}
+            {formatMinutesDuration(activeTotals.emptyTimeMinutes)}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            {formatMinutesDuration(activeTotals.silentUnloggedMinutes)} unlogged + {formatMinutesDuration(activeTotals.emptyTimeMinutes)} empty
+            {formatMinutesDuration(activeTotals.silentUnloggedMinutes)} un-played + {formatMinutesDuration(activeTotals.explicitEmptyTimeMinutes)} explicit empty
           </p>
         </div>
       </div>
@@ -337,32 +338,32 @@ export const TimeAuditView: React.FC = () => {
       <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
         <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
           <span>Time Accountability Distribution</span>
-          <span className="font-mono">{activeTotals.loggedPctOfElapsed.toFixed(1)}% productive logged</span>
+          <span className="font-mono">{activeTotals.loggedPctOfElapsed.toFixed(1)}% Play-button logged</span>
         </div>
         <div className="h-4 w-full rounded-full bg-rose-100 dark:bg-rose-950/60 overflow-hidden flex border border-slate-200 dark:border-slate-700">
           <div
             className="h-full bg-emerald-500 transition-all"
             style={{ width: `${actualPct}%` }}
-            title={`Actual Logged: ${formatMinutesDuration(activeTotals.actualLoggedMinutes)}`}
+            title={`Play-Button Logged: ${formatMinutesDuration(activeTotals.actualLoggedMinutes)}`}
           />
           <div
             className="h-full bg-amber-400 transition-all"
-            style={{ width: `${emptyPct}%` }}
-            title={`Empty Time: ${formatMinutesDuration(activeTotals.emptyTimeMinutes)}`}
+            style={{ width: `${explicitEmptyPct}%` }}
+            title={`Explicit Empty Time: ${formatMinutesDuration(activeTotals.explicitEmptyTimeMinutes)}`}
           />
         </div>
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600 dark:text-slate-400 pt-1">
           <span className="flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-            <span>Actual Logged ({formatMinutesDuration(activeTotals.actualLoggedMinutes)})</span>
+            <span>Play-Logged ({formatMinutesDuration(activeTotals.actualLoggedMinutes)})</span>
           </span>
           <span className="flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
-            <span>Empty Time ({formatMinutesDuration(activeTotals.emptyTimeMinutes)})</span>
+            <span>Explicit Empty ({formatMinutesDuration(activeTotals.explicitEmptyTimeMinutes)})</span>
           </span>
           <span className="flex items-center space-x-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-300 dark:bg-rose-800 inline-block" />
-            <span>Silent Unlogged Gap ({formatMinutesDuration(activeTotals.silentUnloggedMinutes)})</span>
+            <span>Un-played / Counted as Empty ({formatMinutesDuration(activeTotals.silentUnloggedMinutes)})</span>
           </span>
         </div>
       </div>
@@ -375,7 +376,7 @@ export const TimeAuditView: React.FC = () => {
           </h3>
           {dailyAudit.entries.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-400">
-              No completed tasks, routines, or Play/Pause legs recorded for this day.
+              No Play/Pause legs recorded for this day (all elapsed time counted as Empty).
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -387,8 +388,6 @@ export const TimeAuditView: React.FC = () => {
                         className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded font-bold ${
                           item.source === 'empty'
                             ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
-                            : item.source === 'routine'
-                            ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300'
                             : item.source === 'active-leg'
                             ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300'
                             : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'

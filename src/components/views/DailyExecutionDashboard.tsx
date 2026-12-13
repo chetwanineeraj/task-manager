@@ -76,6 +76,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     currentDayType,
     goals,
     routines,
+    addTask,
     deleteTask,
     deleteTasks,
     setDayClassification,
@@ -100,6 +101,9 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   // Mobile Tab State
   const [mobileTab, setMobileTab] = useState<'completed' | 'focus' | 'queue'>('focus');
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
+  const [addingInvGoalId, setAddingInvGoalId] = useState<string | null>(null);
+  const [newInvTitle, setNewInvTitle] = useState<string>('');
+  const [newInvDuration, setNewInvDuration] = useState<string>('30');
   const [quickNoteText, setQuickNoteText] = useState<string>('');
   const [noteSavedToast, setNoteSavedToast] = useState<boolean>(false);
 
@@ -1260,28 +1264,68 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
           {/* Bottom-Right: Task Inventory (Directly below Next in Queue) */}
           {(() => {
+            const liveGoalsList = goals;
             const filteredInventory =
               inventoryGoalFilter === 'all'
                 ? inventoryTasks
                 : inventoryTasks.filter(t => t.goalId === inventoryGoalFilter);
             const inventoryGoalIds = Array.from(
-              new Set(inventoryTasks.map(t => t.goalId).filter((gId): gId is string => Boolean(gId)))
+              new Set([
+                ...liveGoalsList.map(g => g.id),
+                ...inventoryTasks.map(t => t.goalId).filter((gId): gId is string => Boolean(gId))
+              ])
             );
 
-            const inventoryGroups: { key: string; label: string; items: Task[] }[] = [];
-            const groupMap = new Map<string, { key: string; label: string; items: Task[] }>();
+            const inventoryGroups: { key: string; goalId?: string; label: string; items: Task[] }[] = [];
+            const groupMap = new Map<string, { key: string; goalId?: string; label: string; items: Task[] }>();
+
+            // Seed groups for all live goals so newly created goals always appear in Task Inventory
+            for (const g of liveGoalsList) {
+              if (inventoryGoalFilter !== 'all' && inventoryGoalFilter !== g.id) continue;
+              const group = {
+                key: g.id,
+                goalId: g.id,
+                label: g.name.split('—')[0].trim(),
+                items: [] as Task[]
+              };
+              groupMap.set(g.id, group);
+              inventoryGroups.push(group);
+            }
+
             for (const inv of filteredInventory) {
               const gKey = inv.goalId || '__general__';
               let group = groupMap.get(gKey);
               if (!group) {
                 const g = inv.goalId ? goals.find(item => item.id === inv.goalId) : undefined;
                 const label = g ? g.name.split('—')[0].trim() : 'General / Unassigned';
-                group = { key: gKey, label, items: [] };
+                group = { key: gKey, goalId: inv.goalId, label, items: [] };
                 groupMap.set(gKey, group);
                 inventoryGroups.push(group);
               }
               group.items.push(inv);
             }
+
+            const handleQuickAddInventoryTask = (goalIdForGroup?: string) => {
+              const trimmed = newInvTitle.trim();
+              if (!trimmed) return;
+              const dur = Math.max(0, Number(newInvDuration) || 30);
+              const linkedGoal = goalIdForGroup ? liveGoalsList.find(g => g.id === goalIdForGroup) : undefined;
+              addTask({
+                itemType: linkedGoal?.type === 'routine' ? 'routine' : 'regular',
+                title: trimmed,
+                description: linkedGoal ? `Inventory task for goal "${linkedGoal.name}".` : 'Added directly to Task Inventory.',
+                goalId: goalIdForGroup,
+                estimatedDuration: dur,
+                taskQuantity: 1,
+                repeat: 'none',
+                reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
+                pushToCalendar: false,
+                dayTypeTag: 'both',
+                status: 'inventory'
+              });
+              setNewInvTitle('');
+              setAddingInvGoalId(null);
+            };
 
             const handleDeleteInventoryGroup = (label: string, items: Task[]) => {
               if (items.length === 0) return;
@@ -1359,27 +1403,82 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                 </div>
 
                 <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-3 font-mono text-xs">
-                  {filteredInventory.length === 0 ? (
+                  {inventoryGroups.length === 0 ? (
                     <div className="text-center py-6 text-slate-400 font-sans text-xs">
-                      No tasks in inventory. Create a Goal with effort hours &amp; tasks to populate it.
+                      No tasks in inventory yet. Create a Goal or add an Inventory task.
                     </div>
                   ) : (
                     inventoryGroups.map(group => (
                       <div key={group.key} className="space-y-1.5">
-                        <div className="flex items-center justify-between px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/60">
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/60">
                           <span className="text-[11px] font-sans font-bold text-indigo-800 dark:text-indigo-200 truncate">
                             🎯 {group.label} ({group.items.length})
                           </span>
-                          <button
-                            onClick={() => handleDeleteInventoryGroup(group.label, group.items)}
-                            title={`Delete all ${group.items.length} task(s) in ${group.label}`}
-                            className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/60 transition-colors shrink-0"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete Group</span>
-                          </button>
+                          <div className="flex items-center space-x-1 shrink-0">
+                            <button
+                              onClick={() => {
+                                setAddingInvGoalId(prev => (prev === group.key ? null : group.key));
+                                setNewInvTitle('');
+                                setNewInvDuration('30');
+                              }}
+                              title={`Add task directly into ${group.label} inventory`}
+                              className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
+                            >
+                              <span>+ Task</span>
+                            </button>
+                            {group.items.length > 0 && (
+                              <button
+                                onClick={() => handleDeleteInventoryGroup(group.label, group.items)}
+                                title={`Delete all ${group.items.length} task(s) in ${group.label}`}
+                                className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/60 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete Group</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        {group.items.map(task => (
+
+                        {addingInvGoalId === group.key && (
+                          <div className="p-2 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 flex flex-wrap items-center gap-1.5 font-sans">
+                            <input
+                              type="text"
+                              value={newInvTitle}
+                              onChange={e => setNewInvTitle(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleQuickAddInventoryTask(group.goalId);
+                                }
+                              }}
+                              placeholder={`New task for ${group.label}...`}
+                              className="flex-1 min-w-[140px] px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                            />
+                            <input
+                              type="number"
+                              min="1"
+                              value={newInvDuration}
+                              onChange={e => setNewInvDuration(e.target.value)}
+                              title="Estimated duration (minutes)"
+                              className="w-14 px-1.5 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                            />
+                            <span className="text-[10px] text-slate-500">m</span>
+                            <button
+                              type="button"
+                              onClick={() => handleQuickAddInventoryTask(group.goalId)}
+                              className="px-2.5 py-1 rounded text-[10px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        )}
+
+                        {group.items.length === 0 ? (
+                          <div className="px-2.5 py-2 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 text-[11px] font-sans text-slate-400">
+                            No backlog tasks yet — click <strong className="text-indigo-600 dark:text-indigo-400">+ Task</strong> to add one.
+                          </div>
+                        ) : (
+                          group.items.map(task => (
                           <div
                             key={task.id}
                             className="p-2 rounded-lg border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/30 dark:bg-indigo-950/20 flex items-center justify-between gap-2"
@@ -1418,7 +1517,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                               </button>
                             </div>
                           </div>
-                        ))}
+                        ))
+                        )}
                       </div>
                     ))
                   )}

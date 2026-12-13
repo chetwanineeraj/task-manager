@@ -89,6 +89,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
   const [pushToCalendar, setPushToCalendar] = useState<boolean>(false);
   const [isShadow, setIsShadow] = useState<boolean>(false);
   const [autoPush, setAutoPush] = useState<boolean>(false);
+  const [saveToInventory, setSaveToInventory] = useState<boolean>(false);
 
   // For Day Type (FR-2 #8: Workday, Holiday, Both)
   const [dayTypeTag, setDayTypeTag] = useState<DayTypeFilter>('workday');
@@ -117,6 +118,7 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
     setPushToCalendar(false);
     setIsShadow(false);
     setAutoPush(false);
+    setSaveToInventory(false);
     setDayTypeTag('workday');
   };
 
@@ -147,7 +149,8 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
       pushToCalendar,
       isShadow,
       autoPush,
-      dayTypeTag
+      dayTypeTag,
+      status: saveToInventory ? 'inventory' : 'pending'
     });
 
     handleClearForm();
@@ -528,6 +531,16 @@ export const AddTaskModal: React.FC<AddTaskModalProps> = ({
               <span>Auto Push to Active Window</span>
             </label>
           </div>
+
+          <label className="flex items-center space-x-2 p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 text-xs font-semibold text-indigo-800 dark:text-indigo-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={saveToInventory}
+              onChange={e => setSaveToInventory(e.target.checked)}
+              className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span>Save to Task Inventory (unscheduled backlog instead of active Queue)</span>
+          </label>
 
           {/* Footer Action Buttons */}
           <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800">

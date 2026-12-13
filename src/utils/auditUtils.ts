@@ -1,10 +1,10 @@
-import { Routine, Task } from '../types';
-import { formatDate, getDaysInMonth, getTaskLegsTotalMinutes, isTaskRepeating } from './dateUtils';
+import { Routine, Task, TaskTimeLeg } from '../types';
+import { formatDate, getDaysInMonth } from './dateUtils';
 
 export interface AuditEntryItem {
   id: string;
   title: string;
-  source: 'task' | 'routine' | 'active-leg' | 'empty';
+  source: 'task' | 'active-leg' | 'empty';
   minutes: number;
   detail?: string;
 }
@@ -14,6 +14,7 @@ export interface DayAuditSummary {
   elapsedMinutes: number;
   actualLoggedMinutes: number;
   emptyTimeMinutes: number;
+  explicitEmptyTimeMinutes: number;
   silentUnloggedMinutes: number;
   passedWithoutProperLoggingMinutes: number;
   loggedPctOfElapsed: number;
@@ -26,6 +27,7 @@ export interface RangeAuditSummary {
   elapsedMinutes: number;
   actualLoggedMinutes: number;
   emptyTimeMinutes: number;
+  explicitEmptyTimeMinutes: number;
   silentUnloggedMinutes: number;
   passedWithoutProperLoggingMinutes: number;
   loggedPctOfElapsed: number;
@@ -39,16 +41,32 @@ const getElapsedMinutesForDate = (dateStr: string, todayStr: string, nowMs: numb
   return Math.max(0, Math.min(1440, now.getHours() * 60 + now.getMinutes()));
 };
 
-const resolveTaskCompletionDateStr = (task: Task): string => {
-  if (task.completedAt && /^\d{4}-\d{2}-\d{2}/.test(task.completedAt)) {
-    return task.completedAt.slice(0, 10);
+const sumLegsList = (legs?: TaskTimeLeg[]): number =>
+  (legs || []).reduce((sum, leg) => sum + Math.max(0, leg.minutes || 0), 0);
+
+const getLegsOnDate = (task: Task, dateStr: string, nowMs: number): { minutes: number; count: number; hasRunning: boolean } => {
+  let minutes = 0;
+  let count = 0;
+  let hasRunning = false;
+
+  for (const leg of task.timeLegs || []) {
+    const d = new Date(leg.start);
+    if (!Number.isNaN(d.getTime()) && formatDate(d) === dateStr) {
+      minutes += Math.max(0, leg.minutes || 0);
+      count += 1;
+    }
   }
-  if (task.endedAt) {
-    const d = new Date(task.endedAt);
-    if (!Number.isNaN(d.getTime())) return formatDate(d);
+
+  if (task.activeLegStartedAt) {
+    const d = new Date(task.activeLegStartedAt);
+    if (!Number.isNaN(d.getTime()) && formatDate(d) === dateStr) {
+      minutes += Math.max(0, Math.round((nowMs - d.getTime()) / 60000));
+      count += 1;
+      hasRunning = true;
+    }
   }
-  if (task.sdt) return task.sdt.slice(0, 10);
-  return '';
+
+  return { minutes, count, hasRunning };
 };
 
 export const computeDayAudit = (
@@ -56,124 +74,85 @@ export const computeDayAudit = (
   todayStr: string,
   nowMs: number,
   tasks: Task[],
-  routines: Routine[]
+  _routines: Routine[]
 ): DayAuditSummary => {
   const elapsedMinutes = getElapsedMinutesForDate(dateStr, todayStr, nowMs);
   let actualLoggedMinutes = 0;
-  let emptyTimeMinutes = 0;
+  let explicitEmptyTimeMinutes = 0;
   const entries: AuditEntryItem[] = [];
 
   for (const task of tasks) {
     if (task.isPastSnapshot) continue;
 
-    // 1. Explicit completion logs (used by repeating tasks & Empty Time task)
+    // 1. Completion logs on dateStr
     const matchingLogs = (task.completionLogs || []).filter(log => log.date === dateStr);
     if (matchingLogs.length > 0) {
       for (let i = 0; i < matchingLogs.length; i++) {
         const log = matchingLogs[i];
-        const mins = Math.max(0, log.loggedMinutes ?? task.estimatedDuration ?? 0);
+        const playLegMins = sumLegsList(log.timeLegs);
+        const legCount = log.timeLegs?.length || 0;
+
         if (task.isEmptyTimeTask) {
-          emptyTimeMinutes += mins;
+          const mins = Math.max(0, playLegMins > 0 ? playLegMins : log.loggedMinutes ?? 0);
+          explicitEmptyTimeMinutes += mins;
           entries.push({
             id: `${task.id}-log-${i}`,
             title: task.title,
             source: 'empty',
             minutes: mins,
-            detail: log.completedAt ? `Completed at ${log.completedAt}` : 'Empty fallback'
+            detail: log.completedAt ? `Empty log at ${log.completedAt}` : 'Explicit Empty Time'
           });
-        } else {
-          actualLoggedMinutes += mins;
+        } else if (playLegMins > 0) {
+          actualLoggedMinutes += playLegMins;
           entries.push({
             id: `${task.id}-log-${i}`,
             title: task.title,
             source: 'task',
-            minutes: mins,
-            detail: log.timeLegs && log.timeLegs.length > 0
-              ? `${log.timeLegs.length} Play/Pause leg${log.timeLegs.length > 1 ? 's' : ''}`
-              : 'Completed log'
+            minutes: playLegMins,
+            detail: `${legCount} Play/Pause leg${legCount > 1 ? 's' : ''}`
+          });
+        } else {
+          // Completed without pressing Play -> counts as Empty (reported transparently as 0 Play-logged)
+          entries.push({
+            id: `${task.id}-unplayed-${i}`,
+            title: task.title,
+            source: 'empty',
+            minutes: log.loggedMinutes ?? task.estimatedDuration ?? 0,
+            detail: 'Completed without Play button (counted as Empty)'
           });
         }
       }
-    } else if (!isTaskRepeating(task) && !task.isEmptyTimeTask && task.status === 'completed') {
-      // 2. One-off completed task without completionLogs
-      if (resolveTaskCompletionDateStr(task) === dateStr) {
-        const legSum = getTaskLegsTotalMinutes(task, nowMs);
-        const mins = Math.max(0, task.loggedTimeMinutes || (legSum > 0 ? legSum : task.estimatedDuration ?? 0));
-        actualLoggedMinutes += mins;
+    }
+
+    // 2. Direct timeLegs & active running leg on dateStr
+    const directLegs = getLegsOnDate(task, dateStr, nowMs);
+    if (directLegs.minutes > 0) {
+      if (task.isEmptyTimeTask) {
+        explicitEmptyTimeMinutes += directLegs.minutes;
         entries.push({
-          id: `${task.id}-done`,
-          title: task.title,
-          source: 'task',
-          minutes: mins,
-          detail: task.timeLegs && task.timeLegs.length > 0
-            ? `${task.timeLegs.length} Play/Pause leg${task.timeLegs.length > 1 ? 's' : ''}`
-            : 'Completed'
+          id: `${task.id}-active-empty`,
+          title: `${task.title} (Active/Paused)`,
+          source: 'empty',
+          minutes: directLegs.minutes,
+          detail: `${directLegs.count} Play/Pause leg${directLegs.count > 1 ? 's' : ''}`
+        });
+      } else {
+        actualLoggedMinutes += directLegs.minutes;
+        entries.push({
+          id: `${task.id}-play-legs`,
+          title: directLegs.hasRunning ? `${task.title} (Running)` : task.title,
+          source: directLegs.hasRunning ? 'active-leg' : 'task',
+          minutes: directLegs.minutes,
+          detail: `${directLegs.count} Play/Pause leg${directLegs.count > 1 ? 's' : ''}`
         });
       }
     }
-
-    // 3. In-progress / queued Play/Pause legs performed on this date (before completion)
-    if (task.status !== 'completed') {
-      let dayLegMins = 0;
-      let legCount = 0;
-      for (const leg of task.timeLegs || []) {
-        const d = new Date(leg.start);
-        if (!Number.isNaN(d.getTime()) && formatDate(d) === dateStr) {
-          dayLegMins += Math.max(0, leg.minutes);
-          legCount += 1;
-        }
-      }
-      if (task.activeLegStartedAt) {
-        const d = new Date(task.activeLegStartedAt);
-        if (!Number.isNaN(d.getTime()) && formatDate(d) === dateStr) {
-          dayLegMins += Math.max(0, Math.round((nowMs - d.getTime()) / 60000));
-          legCount += 1;
-        }
-      }
-
-      if (dayLegMins > 0) {
-        if (task.isEmptyTimeTask) {
-          emptyTimeMinutes += dayLegMins;
-          entries.push({
-            id: `${task.id}-active-empty`,
-            title: `${task.title} (Active/Paused)`,
-            source: 'empty',
-            minutes: dayLegMins,
-            detail: `${legCount} leg${legCount > 1 ? 's' : ''}`
-          });
-        } else {
-          actualLoggedMinutes += dayLegMins;
-          entries.push({
-            id: `${task.id}-active-legs`,
-            title: `${task.title} (In Progress)`,
-            source: 'active-leg',
-            minutes: dayLegMins,
-            detail: `${legCount} leg${legCount > 1 ? 's' : ''} logged`
-          });
-        }
-      }
-    }
   }
 
-  // 4. Routines completed on dateStr
-  for (const routine of routines) {
-    if (routine.isPastSnapshot) continue;
-    if (routine.completedDates?.includes(dateStr)) {
-      const log = routine.completionLogs?.find(l => l.date === dateStr);
-      const mins = Math.max(0, log?.loggedMinutes ?? routine.defaultDuration ?? 0);
-      actualLoggedMinutes += mins;
-      entries.push({
-        id: `routine-${routine.id}-${dateStr}`,
-        title: routine.name,
-        source: 'routine',
-        minutes: mins,
-        detail: 'Routine completed'
-      });
-    }
-  }
-
-  const silentUnloggedMinutes = Math.max(0, elapsedMinutes - actualLoggedMinutes - emptyTimeMinutes);
-  const passedWithoutProperLoggingMinutes = Math.max(0, elapsedMinutes - actualLoggedMinutes);
+  // All elapsed time NOT logged using the Play button on productive tasks counts as Empty Time
+  const emptyTimeMinutes = Math.max(0, elapsedMinutes - actualLoggedMinutes);
+  const silentUnloggedMinutes = Math.max(0, emptyTimeMinutes - explicitEmptyTimeMinutes);
+  const passedWithoutProperLoggingMinutes = emptyTimeMinutes;
   const loggedPctOfElapsed =
     elapsedMinutes > 0 ? Math.round((actualLoggedMinutes / elapsedMinutes) * 1000) / 10 : 0;
 
@@ -182,6 +161,7 @@ export const computeDayAudit = (
     elapsedMinutes,
     actualLoggedMinutes,
     emptyTimeMinutes,
+    explicitEmptyTimeMinutes,
     silentUnloggedMinutes,
     passedWithoutProperLoggingMinutes,
     loggedPctOfElapsed,
@@ -223,9 +203,10 @@ export const computeRangeAudit = (
   const days = dateStrings.map(ds => computeDayAudit(ds, todayStr, nowMs, tasks, routines));
   const elapsedMinutes = days.reduce((s, d) => s + d.elapsedMinutes, 0);
   const actualLoggedMinutes = days.reduce((s, d) => s + d.actualLoggedMinutes, 0);
-  const emptyTimeMinutes = days.reduce((s, d) => s + d.emptyTimeMinutes, 0);
-  const silentUnloggedMinutes = days.reduce((s, d) => s + d.silentUnloggedMinutes, 0);
-  const passedWithoutProperLoggingMinutes = Math.max(0, elapsedMinutes - actualLoggedMinutes);
+  const emptyTimeMinutes = Math.max(0, elapsedMinutes - actualLoggedMinutes);
+  const explicitEmptyTimeMinutes = days.reduce((s, d) => s + d.explicitEmptyTimeMinutes, 0);
+  const silentUnloggedMinutes = Math.max(0, emptyTimeMinutes - explicitEmptyTimeMinutes);
+  const passedWithoutProperLoggingMinutes = emptyTimeMinutes;
   const loggedPctOfElapsed =
     elapsedMinutes > 0 ? Math.round((actualLoggedMinutes / elapsedMinutes) * 1000) / 10 : 0;
 
@@ -235,6 +216,7 @@ export const computeRangeAudit = (
     elapsedMinutes,
     actualLoggedMinutes,
     emptyTimeMinutes,
+    explicitEmptyTimeMinutes,
     silentUnloggedMinutes,
     passedWithoutProperLoggingMinutes,
     loggedPctOfElapsed,

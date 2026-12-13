@@ -824,13 +824,11 @@ function deriveSummary(payload) {
     .sort(compareQueueTasksWidget);
 
   const realActive = activeFocusCandidates.find(t => !t.isEmptyTimeTask);
+  const activeEmpty = activeFocusCandidates.find(t => t.isEmptyTimeTask) || null;
   const realPending = pendingCandidates.find(t => !t.isEmptyTimeTask);
-  const emptyFallback =
-    activeFocusCandidates.find(t => t.isEmptyTimeTask) ||
-    pendingCandidates.find(t => t.isEmptyTimeTask) ||
-    null;
+  const emptyFallback = pendingCandidates.find(t => t.isEmptyTimeTask) || null;
 
-  const currentTask = realActive || realPending || emptyFallback;
+  const currentTask = realActive || activeEmpty || realPending || emptyFallback;
   const concurrentFocusTasks = activeFocusCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const remainingPending = pendingCandidates.filter(t => !currentTask || t.id !== currentTask.id);
   const upNextTask = remainingPending[0] || null;

@@ -95,7 +95,9 @@ interface PlannerContextType {
   clearGapLogs: () => void;
 
   // Task Actions
-  addTask: (task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>) => Task;
+  addTask: (
+    task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'> & { status?: TaskStatus }
+  ) => Task;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
   deleteTasks: (ids: string[]) => void;
@@ -714,10 +716,13 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // Add Task with automatic Outbound 2-Way Sync
-  const addTask = (taskData: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>): Task => {
+  const addTask = (
+    taskData: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'> & { status?: TaskStatus }
+  ): Task => {
     const id = 'task-' + Date.now();
     const todayStr = getTodayDateStr();
     const nowIso = new Date().toISOString();
+    const resolvedStatus: TaskStatus = taskData.status || 'pending';
     const linkedGoal = taskData.goalId ? goals.find(g => g.id === taskData.goalId) : undefined;
     const resolvedIsShadow =
       taskData.isShadow !== undefined ? taskData.isShadow : Boolean(linkedGoal?.isShadow);
@@ -728,16 +733,17 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : taskData.reminder;
 
     const nonEmptyCount = tasks.filter(t => !t.isEmptyTimeTask).length;
+    const { status: _ignoredStatus, ...restTaskData } = taskData;
     const newTask: Task = {
-      ...taskData,
+      ...restTaskData,
       isShadow: resolvedIsShadow,
       autoPush: resolvedAutoPush,
       reminder: resolvedReminder,
       id,
       order: nonEmptyCount + 1,
-      status: 'pending',
+      status: resolvedStatus,
       loggedTimeMinutes: 0,
-      startedAt: nowIso,
+      startedAt: resolvedStatus === 'inventory' ? undefined : nowIso,
       lastUpdated: nowIso
     };
 
@@ -1314,7 +1320,13 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         // If the currently displayed focus task was still 'pending' and either task is Shadow,
         // lock it into 'in_progress' so multiple Shadow tasks (or Shadow + Regular) run simultaneously.
-        if (activeId && t.id === activeId && !t.isEmptyTimeTask && (targetIsShadow || activeIsShadow)) {
+        if (
+          activeId &&
+          t.id === activeId &&
+          !t.isEmptyTimeTask &&
+          !target.isEmptyTimeTask &&
+          (targetIsShadow || activeIsShadow)
+        ) {
           restTasks.push({
             ...t,
             status: 'in_progress' as TaskStatus,
@@ -1974,16 +1986,14 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     .sort(compareQueueTasks);
 
   const realActive = activeFocusCandidates.filter(t => !t.isEmptyTimeTask);
+  const activeEmpty = activeFocusCandidates.find(t => t.isEmptyTimeTask) || null;
   const realPending = pendingCandidates.filter(t => !t.isEmptyTimeTask);
-  const emptyFallback =
-    activeFocusCandidates.find(t => t.isEmptyTimeTask) ||
-    pendingCandidates.find(t => t.isEmptyTimeTask) ||
-    null;
+  const emptyFallback = pendingCandidates.find(t => t.isEmptyTimeTask) || null;
 
-  const currentTask = realActive[0] || realPending[0] || emptyFallback;
+  const currentTask = realActive[0] || activeEmpty || realPending[0] || emptyFallback;
 
   const concurrentFocusTasks = activeFocusCandidates.filter(
-    t => t.id !== currentTask?.id && !t.isEmptyTimeTask
+    t => t.id !== currentTask?.id
   );
 
   // Up Next task: first pending task after current task
