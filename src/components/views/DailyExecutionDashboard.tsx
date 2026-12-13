@@ -1266,32 +1266,20 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
           {/* Bottom-Right: Task Inventory (Directly below Next in Queue) */}
           {(() => {
             const liveGoalsList = goals;
-            const filteredInventory =
-              inventoryGoalFilter === 'all'
-                ? inventoryTasks
-                : inventoryTasks.filter(t => t.goalId === inventoryGoalFilter);
             const inventoryGoalIds = Array.from(
-              new Set([
-                ...liveGoalsList.map(g => g.id),
-                ...inventoryTasks.map(t => t.goalId).filter((gId): gId is string => Boolean(gId))
-              ])
+              new Set(inventoryTasks.map(t => t.goalId).filter((gId): gId is string => Boolean(gId)))
             );
+            const activeInventoryGoalFilter =
+              inventoryGoalFilter === 'all' || inventoryGoalIds.includes(inventoryGoalFilter)
+                ? inventoryGoalFilter
+                : 'all';
+            const filteredInventory =
+              activeInventoryGoalFilter === 'all'
+                ? inventoryTasks
+                : inventoryTasks.filter(t => t.goalId === activeInventoryGoalFilter);
 
             const inventoryGroups: { key: string; goalId?: string; label: string; items: Task[] }[] = [];
             const groupMap = new Map<string, { key: string; goalId?: string; label: string; items: Task[] }>();
-
-            // Seed groups for all live goals so newly created goals always appear in Task Inventory
-            for (const g of liveGoalsList) {
-              if (inventoryGoalFilter !== 'all' && inventoryGoalFilter !== g.id) continue;
-              const group = {
-                key: g.id,
-                goalId: g.id,
-                label: g.name.split('—')[0].trim(),
-                items: [] as Task[]
-              };
-              groupMap.set(g.id, group);
-              inventoryGroups.push(group);
-            }
 
             for (const inv of filteredInventory) {
               const gKey = inv.goalId || '__general__';
@@ -1364,7 +1352,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                         <button
                           onClick={() =>
                             handleDeleteInventoryGroup(
-                              inventoryGoalFilter === 'all'
+                              activeInventoryGoalFilter === 'all'
                                 ? 'All Filtered Inventory'
                                 : inventoryGroups[0]?.label || 'Selected Goal',
                               filteredInventory
@@ -1385,7 +1373,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
                   {inventoryGoalIds.length > 0 && (
                     <select
-                      value={inventoryGoalFilter}
+                      value={activeInventoryGoalFilter}
                       onChange={e => setInventoryGoalFilter(e.target.value)}
                       className="w-full text-[11px] font-sans px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
                     >
@@ -1393,15 +1381,9 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       {inventoryGoalIds.map(gId => {
                         const g = goals.find(item => item.id === gId);
                         const count = inventoryTasks.filter(t => t.goalId === gId).length;
-                        const linkedCount = tasks.filter(t => !t.isPastSnapshot && t.goalId === gId && t.status !== 'inventory').length;
-                        const consumedCount = g ? Math.max(g.completedTasksCount || 0, linkedCount) : 0;
-                        const remQuota =
-                          count === 0 && g?.metricType === 'dual_effort_tasks' && g.targetTasks && g.targetHours
-                            ? Math.max(0, Math.floor(g.targetTasks) - consumedCount)
-                            : 0;
                         return (
                           <option key={gId} value={gId}>
-                            {g ? g.name.split('—')[0].trim() : gId} ({count}{remQuota > 0 ? ` · ${remQuota} quota ready` : ''})
+                            {g ? g.name.split('—')[0].trim() : gId} ({count})
                           </option>
                         );
                       })}
