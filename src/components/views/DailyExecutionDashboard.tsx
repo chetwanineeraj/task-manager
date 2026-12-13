@@ -1393,9 +1393,15 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       {inventoryGoalIds.map(gId => {
                         const g = goals.find(item => item.id === gId);
                         const count = inventoryTasks.filter(t => t.goalId === gId).length;
+                        const linkedCount = tasks.filter(t => !t.isPastSnapshot && t.goalId === gId && t.status !== 'inventory').length;
+                        const consumedCount = g ? Math.max(g.completedTasksCount || 0, linkedCount) : 0;
+                        const remQuota =
+                          count === 0 && g?.metricType === 'dual_effort_tasks' && g.targetTasks && g.targetHours
+                            ? Math.max(0, Math.floor(g.targetTasks) - consumedCount)
+                            : 0;
                         return (
                           <option key={gId} value={gId}>
-                            {g ? g.name.split('—')[0].trim() : gId} ({count})
+                            {g ? g.name.split('—')[0].trim() : gId} ({count}{remQuota > 0 ? ` · ${remQuota} quota ready` : ''})
                           </option>
                         );
                       })}
@@ -1540,8 +1546,25 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                         )}
 
                         {group.items.length === 0 ? (
-                          <div className="px-2.5 py-2 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 text-[11px] font-sans text-slate-400">
-                            No backlog tasks yet — click <strong className="text-indigo-600 dark:text-indigo-400">+ Task</strong> to add one.
+                          <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 text-[11px] font-sans text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                            {groupRemainingQuota > 0 && groupGoal ? (
+                              <>
+                                <span>
+                                  0 in inventory ({groupRemainingQuota} of {groupGoal.targetTasks} quota tasks unpopulated).
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => generateInventoryTasksForGoal(groupGoal.id)}
+                                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] shadow-sm"
+                                >
+                                  Populate {groupRemainingQuota} Remaining Tasks
+                                </button>
+                              </>
+                            ) : (
+                              <span>
+                                No backlog tasks yet — click <strong className="text-indigo-600 dark:text-indigo-400">+ Task</strong> to add one.
+                              </span>
+                            )}
                           </div>
                         ) : (
                           group.items.map(task => (
