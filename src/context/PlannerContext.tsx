@@ -117,6 +117,7 @@ interface PlannerContextType {
   // Goal Actions
   addGoal: (goal: Omit<Goal, 'id' | 'completionPercentage'>) => Goal;
   updateGoal: (id: string, updates: Partial<Goal>) => void;
+  generateInventoryTasksForGoal: (goalId: string, goalOverride?: Goal) => number;
   deleteGoal: (id: string, taskAction: 'reassign' | 'archive', newGoalId?: string) => void;
 
   // Routine Actions
@@ -1422,6 +1423,47 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
+  const buildInventoryTasksForGoal = (goal: Goal, existingTasks: Task[]): Task[] => {
+    if (!goal.targetHours || goal.targetHours <= 0 || !goal.targetTasks || goal.targetTasks <= 0) {
+      return [];
+    }
+    const linked = existingTasks.filter(t => !t.isPastSnapshot && t.goalId === goal.id);
+    const alreadyInventoryCount = linked.filter(t => t.status === 'inventory').length;
+    const consumedCount = Math.max(
+      goal.completedTasksCount || 0,
+      linked.filter(t => t.status !== 'inventory').length
+    );
+    const totalTarget = Math.floor(goal.targetTasks);
+    const remainingCount = Math.max(0, totalTarget - consumedCount - alreadyInventoryCount);
+    if (remainingCount <= 0) return [];
+
+    const remainingHours = Math.max(0.25, goal.targetHours - (goal.loggedHours || 0));
+    const durations = splitEffortIntoTaskDurations(remainingHours, remainingCount);
+    const shortGoalName = goal.name.split('—')[0].trim();
+    const baseTs = Date.now();
+    const baseOrder = existingTasks.filter(t => !t.isEmptyTimeTask).length;
+    const startIdx = consumedCount + alreadyInventoryCount;
+    const nowIso = new Date().toISOString();
+
+    return durations.map((dur, idx) => ({
+      id: `task-inv-${baseTs}-${idx + 1}`,
+      itemType: goal.type === 'routine' ? 'routine' : 'regular',
+      title: `${shortGoalName} — Task ${startIdx + idx + 1}/${totalTarget}`,
+      description: `Auto-generated task ${startIdx + idx + 1} of ${totalTarget} (${dur}m) for goal "${goal.name}".`,
+      goalId: goal.id,
+      estimatedDuration: dur,
+      taskQuantity: 1,
+      repeat: 'none',
+      reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
+      pushToCalendar: false,
+      dayTypeTag: 'both',
+      status: 'inventory' as TaskStatus,
+      loggedTimeMinutes: 0,
+      order: baseOrder + idx + 1,
+      lastUpdated: nowIso
+    }));
+  };
+
   // Goal Actions
   const addGoal = (goalData: Omit<Goal, 'id' | 'completionPercentage'>): Goal => {
     const id = 'goal-' + Date.now();
@@ -1450,61 +1492,62 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       goalData.targetTasks &&
       goalData.targetTasks > 0
     ) {
-      const durations = splitEffortIntoTaskDurations(goalData.targetHours, goalData.targetTasks);
-      const shortGoalName = newGoal.name.split('—')[0].trim();
-      const baseTs = Date.now();
-      setTasks(prev => {
-        const baseOrder = prev.length;
-        const generatedTasks: Task[] = durations.map((dur, idx) => ({
-          id: `task-inv-${baseTs}-${idx + 1}`,
-          itemType: newGoal.type === 'routine' ? 'routine' : 'regular',
-          title: `${shortGoalName} — Task ${idx + 1}/${durations.length}`,
-          description: `Auto-generated task ${idx + 1} of ${durations.length} (${dur}m) for goal "${newGoal.name}".`,
-          goalId: id,
-          estimatedDuration: dur,
-          taskQuantity: 1,
-          repeat: 'none',
-          reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
-          pushToCalendar: false,
-          dayTypeTag: 'both',
-          status: 'inventory',
-          loggedTimeMinutes: 0,
-          order: baseOrder + idx + 1,
-          lastUpdated: new Date().toISOString()
-        }));
-        return [...prev, ...generatedTasks];
-      });
+      setTasks(prev => [...prev, ...buildInventoryTasksForGoal(newGoal, prev)]);
     }
 
     return newGoal;
   };
 
+  const generateInventoryTasksForGoal = (goalId: string, goalOverride?: Goal): number => {
+    const targetGoal = goalOverride || goals.find(g => g.id === goalId);
+    if (!targetGoal) return 0;
+    const preview = buildInventoryTasksForGoal(targetGoal, tasks);
+    if (preview.length === 0) return 0;
+    setTasks(prev => [...prev, ...buildInventoryTasksForGoal(targetGoal, prev)]);
+    return preview.length;
+  };
+
+  const computeGoalWithPct = (goal: Goal): Goal => {
+    const next = { ...goal };
+    if (next.metricType === 'unit_ratio' && next.targetUnits) {
+      next.completionPercentage = Math.min(
+        100,
+        Math.round(((next.currentUnits || 0) / next.targetUnits) * 100)
+      );
+    } else if (next.metricType === 'dual_effort_tasks') {
+      const tP = next.targetTasks ? ((next.completedTasksCount || 0) / next.targetTasks) * 50 : 0;
+      const hP = next.targetHours ? ((next.loggedHours || 0) / next.targetHours) * 50 : 0;
+      next.completionPercentage = Math.min(100, Math.round(tP + hP));
+    } else if (next.metricType === 'cadence_percentage' && next.cadencePerWeek) {
+      next.completionPercentage = Math.min(
+        100,
+        Math.round(((next.currentWeeklyCount || 0) / next.cadencePerWeek) * 100)
+      );
+    }
+    return next;
+  };
+
   const updateGoal = (id: string, updates: Partial<Goal>) => {
+    const prevGoal = goals.find(g => g.id === id);
+    const updatedTarget = prevGoal ? computeGoalWithPct({ ...prevGoal, ...updates }) : null;
+
     setGoals(prev =>
-      prev.map(g => {
-        if (g.id !== id) return g;
-        const updated = { ...g, ...updates };
-
-        // Recalculate %
-        if (updated.metricType === 'unit_ratio' && updated.targetUnits) {
-          updated.completionPercentage = Math.min(
-            100,
-            Math.round(((updated.currentUnits || 0) / updated.targetUnits) * 100)
-          );
-        } else if (updated.metricType === 'dual_effort_tasks') {
-          const tP = updated.targetTasks ? ((updated.completedTasksCount || 0) / updated.targetTasks) * 50 : 0;
-          const hP = updated.targetHours ? ((updated.loggedHours || 0) / updated.targetHours) * 50 : 0;
-          updated.completionPercentage = Math.min(100, Math.round(tP + hP));
-        } else if (updated.metricType === 'cadence_percentage' && updated.cadencePerWeek) {
-          updated.completionPercentage = Math.min(
-            100,
-            Math.round(((updated.currentWeeklyCount || 0) / updated.cadencePerWeek) * 100)
-          );
-        }
-
-        return updated;
-      })
+      prev.map(g => (g.id === id ? computeGoalWithPct({ ...g, ...updates }) : g))
     );
+
+    // If switched to Dual Effort & Tasks (or quotas added cleanly with 0 inventory tasks yet), auto-populate backlog
+    if (
+      prevGoal &&
+      updatedTarget &&
+      updatedTarget.metricType === 'dual_effort_tasks' &&
+      (prevGoal.metricType !== 'dual_effort_tasks' || !prevGoal.targetTasks)
+    ) {
+      setTasks(prev => {
+        const hasInv = prev.some(t => !t.isPastSnapshot && t.status === 'inventory' && t.goalId === id);
+        if (hasInv) return prev;
+        return [...prev, ...buildInventoryTasksForGoal(updatedTarget, prev)];
+      });
+    }
   };
 
   // Safe Deletion: Prevents orphaned task records (FR Data Integrity rule)
@@ -2136,6 +2179,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pauseTaskLeg,
         addGoal,
         updateGoal,
+        generateInventoryTasksForGoal,
         deleteGoal,
         addRoutine,
         updateRoutine,

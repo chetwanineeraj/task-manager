@@ -87,6 +87,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     moveTaskDown,
     sortQueueByTime,
     pushInventoryTaskToQueue,
+    generateInventoryTasksForGoal,
     promoteTaskToFocus,
     returnTaskToQueue,
     returnTaskToInventory,
@@ -1400,6 +1401,49 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       })}
                     </select>
                   )}
+
+                  {/* Quick-surface goals with Dual Effort & Tasks quotas that currently have 0 inventory tasks */}
+                  {(() => {
+                    const unpopulated = liveGoalsList
+                      .map(g => {
+                        if (g.metricType !== 'dual_effort_tasks' || !g.targetHours || !g.targetTasks) return null;
+                        const linked = tasks.filter(t => !t.isPastSnapshot && t.goalId === g.id);
+                        const invCount = linked.filter(t => t.status === 'inventory').length;
+                        if (invCount > 0) return null;
+                        const consumed = Math.max(g.completedTasksCount || 0, linked.length);
+                        const remaining = Math.max(0, Math.floor(g.targetTasks) - consumed);
+                        if (remaining <= 0) return null;
+                        const remHrs = Math.max(0.25, g.targetHours - (g.loggedHours || 0));
+                        return { goal: g, remaining, remHrs };
+                      })
+                      .filter((x): x is { goal: typeof liveGoalsList[number]; remaining: number; remHrs: number } => Boolean(x));
+
+                    if (unpopulated.length === 0) return null;
+                    return (
+                      <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1.5 font-sans">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                          Goals With Unpopulated Quota (0 in Inventory)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unpopulated.map(({ goal: ug, remaining, remHrs }) => (
+                            <button
+                              key={ug.id}
+                              onClick={() => {
+                                generateInventoryTasksForGoal(ug.id);
+                                setInventoryGoalFilter(ug.id);
+                              }}
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-colors"
+                              title={`Generate ${remaining} inventory tasks (${remHrs}h remaining) for ${ug.name}`}
+                            >
+                              <span>
+                                🎯 {ug.name.split('—')[0].trim()} · Populate {remaining} ({remHrs}h)
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-3 font-mono text-xs">
@@ -1408,13 +1452,35 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       No tasks in inventory yet. Create a Goal or add an Inventory task.
                     </div>
                   ) : (
-                    inventoryGroups.map(group => (
+                    inventoryGroups.map(group => {
+                      const groupGoal = group.goalId ? liveGoalsList.find(item => item.id === group.goalId) : undefined;
+                      const groupConsumed = groupGoal
+                        ? Math.max(
+                            groupGoal.completedTasksCount || 0,
+                            tasks.filter(t => !t.isPastSnapshot && t.goalId === groupGoal.id && t.status !== 'inventory').length
+                          )
+                        : 0;
+                      const groupRemainingQuota =
+                        groupGoal && groupGoal.metricType === 'dual_effort_tasks' && groupGoal.targetTasks && groupGoal.targetHours && group.items.length === 0
+                          ? Math.max(0, Math.floor(groupGoal.targetTasks) - groupConsumed)
+                          : 0;
+
+                      return (
                       <div key={group.key} className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/60">
                           <span className="text-[11px] font-sans font-bold text-indigo-800 dark:text-indigo-200 truncate">
                             🎯 {group.label} ({group.items.length})
                           </span>
                           <div className="flex items-center space-x-1 shrink-0">
+                            {groupRemainingQuota > 0 && groupGoal && (
+                              <button
+                                onClick={() => generateInventoryTasksForGoal(groupGoal.id)}
+                                title={`Auto-generate ${groupRemainingQuota} remaining quota tasks into Inventory`}
+                                className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors"
+                              >
+                                <span>+ Populate {groupRemainingQuota}</span>
+                              </button>
+                            )}
                             <button
                               onClick={() => {
                                 setAddingInvGoalId(prev => (prev === group.key ? null : group.key));
@@ -1520,7 +1586,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                         ))
                         )}
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>

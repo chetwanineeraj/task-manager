@@ -12,7 +12,7 @@ interface EditGoalModalProps {
 }
 
 export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, goal }) => {
-  const { updateGoal, tasks } = usePlanner();
+  const { updateGoal, generateInventoryTasksForGoal, tasks } = usePlanner();
 
   const [name, setName] = useState('');
   const [type, setType] = useState<GoalType>('regular');
@@ -248,6 +248,34 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({ isOpen, onClose, g
                   className="mt-1 w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
                 />
               </div>
+              {goalInventoryCount === 0 &&
+                (Number(targetTasks) || 0) > (Number(completedTasksCount) || 0) &&
+                (Number(targetHours) || 0) > 0 && (
+                  <div className="col-span-2 mt-1 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-amber-800 dark:text-amber-200">
+                      0 tasks currently in Task Inventory for this goal.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updatedFields: Partial<Goal> = {
+                          name: name.trim() || goal.name,
+                          type,
+                          metricType,
+                          targetHours: Number(targetHours) || 1,
+                          loggedHours: Number(loggedHours) || 0,
+                          targetTasks: Number(targetTasks) || 1,
+                          completedTasksCount: Number(completedTasksCount) || 0
+                        };
+                        updateGoal(goal.id, updatedFields);
+                        generateInventoryTasksForGoal(goal.id, { ...goal, ...updatedFields });
+                      }}
+                      className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-[11px]"
+                    >
+                      Populate Inventory Tasks
+                    </button>
+                  </div>
+                )}
             </div>
           )}
 
