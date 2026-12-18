@@ -4,10 +4,13 @@ import { Task } from '../../types';
 import {
   parseTimeToMinutes,
   formatTime12Hour,
+  getTaskLegsTotalMinutes,
+  isDateInEffectiveRange,
   isReminderForDate,
   isEventForDate,
   getTodayDateStr,
   isTaskCompletedOnDate,
+  isTaskScheduledOnDate,
   isTaskSkippedOnDate,
   isRoutineScheduledOnDate,
   isRoutineCompletedOnDate,
@@ -73,7 +76,10 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     currentDayType,
     goals,
     routines,
+    addTask,
     deleteTask,
+    deleteTasks,
+    setDayClassification,
     updateTask,
     completeTask,
     completeRoutine,
@@ -81,12 +87,15 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     moveTaskDown,
     sortQueueByTime,
     pushInventoryTaskToQueue,
+    generateInventoryTasksForGoal,
     promoteTaskToFocus,
     returnTaskToQueue,
     returnTaskToInventory,
     startTaskTimer,
     pauseTaskTimer,
     resetTaskTimer,
+    startTaskLeg,
+    pauseTaskLeg,
     barkConfig,
     sendBarkNotification,
     addNote,
@@ -98,13 +107,16 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   // Mobile Tab State
   const [mobileTab, setMobileTab] = useState<'completed' | 'focus' | 'queue'>('focus');
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
+  const [addingInvGoalId, setAddingInvGoalId] = useState<string | null>(null);
+  const [newInvTitle, setNewInvTitle] = useState<string>('');
+  const [newInvDuration, setNewInvDuration] = useState<string>('30');
   const [quickNoteText, setQuickNoteText] = useState<string>('');
   const [noteSavedToast, setNoteSavedToast] = useState<boolean>(false);
   const [focusDrawerTab, setFocusDrawerTab] = useState<'none' | 'details' | 'notes' | 'schedule' | 'masters'>('none');
 
   // Persistent Play/Pause Stopwatch tick for active task
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const timerRunning = Boolean(currentTask?.timerStartedAt);
+  const timerRunning = Boolean(currentTask?.timerStartedAt || currentTask?.activeLegStartedAt);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -130,6 +142,13 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  const formatLegClock = (iso?: string) => {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
   const currentGoal = goals.find(g => g.id === currentTask?.goalId);
   const previousGoal = goals.find(g => g.id === previousTask?.goalId);
   const upNextGoal = goals.find(g => g.id === upNextTask?.goalId);
@@ -141,7 +160,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   const todayEvents = dayEvents.filter(
     e =>
       !e.isPastSnapshot &&
-      (isEventForDate(e, liveTodayStr, liveTodayDayType) || isEventForDate(e, currentDate, dayClassifications))
+      isDateInEffectiveRange(liveTodayStr, e.effectiveFrom, e.effectiveUntil) &&
+      isEventForDate(e, liveTodayStr, liveTodayDayType)
   );
 
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
@@ -189,10 +209,27 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
   // Today's active reminders from tasks (sorted chronologically)
   const todayReminders = tasks.filter(t => {
-    if (t.isPastSnapshot || t.status === 'completed' || t.status === 'skipped' || t.status === 'archived') return false;
+    if (
+      t.isPastSnapshot ||
+      t.status === 'completed' ||
+      t.status === 'skipped' ||
+      t.status === 'archived' ||
+      t.status === 'inventory'
+    ) {
+      return false;
+    }
     if (isTaskCompletedOnDate(t, liveTodayStr) || isTaskSkippedOnDate(t, liveTodayStr)) return false;
-    if (t.itemType === 'reminder') return true;
-    return isReminderForDate(t.reminder, liveTodayStr, liveTodayDayType) || isReminderForDate(t.reminder, currentDate, dayClassifications);
+    if (t.itemType === 'reminder') {
+      if (t.repeat && t.repeat !== 'none') {
+        return isTaskScheduledOnDate(t, liveTodayStr, liveTodayDayType);
+      }
+      if (t.reminder?.enabled) {
+        return isReminderForDate(t.reminder, liveTodayStr, liveTodayDayType);
+      }
+      const taskDate = (t.sdt || '').split(' ')[0] || (t.sdt || '').split('T')[0];
+      return !taskDate || taskDate === liveTodayStr;
+    }
+    return isReminderForDate(t.reminder, liveTodayStr, liveTodayDayType);
   }).sort((a, b) => parseTimeToMinutes(a.reminder?.time || '15:45') - parseTimeToMinutes(b.reminder?.time || '15:45'));
 
   // Unified schedule: Day Events & Routines merged and sorted chronologically
@@ -472,31 +509,41 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>[↩ Queue]</span>
                   </button>
-                  <button
-                    onClick={() => returnTaskToInventory(currentTask.id)}
-                    className="flex items-center space-x-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-semibold border border-indigo-200 dark:border-indigo-900/50 transition-colors"
-                    title="Move task back to Task Inventory"
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    <span>[📦 Inventory]</span>
-                  </button>
-                  <button
-                    onClick={() => deleteTask(currentTask.id)}
-                    className="flex items-center space-x-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/50 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>[Delete]</span>
-                  </button>
+                  {!currentTask.isEmptyTimeTask && (
+                    <>
+                      <button
+                        onClick={() => returnTaskToInventory(currentTask.id)}
+                        className="flex items-center space-x-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-semibold border border-indigo-200 dark:border-indigo-900/50 transition-colors"
+                        title="Move task back to Task Inventory"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>[📦 Inventory]</span>
+                      </button>
+                      <button
+                        onClick={() => deleteTask(currentTask.id)}
+                        className="flex items-center space-x-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900/50 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>[Delete]</span>
+                      </button>
+                    </>
+                  )}
 
-                  {/* Persistent Play/Pause Stopwatch */}
+                  {/* Persistent Play/Pause Stopwatch (syncs timer + timeLegs) */}
                   <div className="sm:ml-auto flex items-center space-x-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
                     <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
                       {formatTimer(elapsedSeconds)}
                     </span>
                     <button
-                      onClick={() =>
-                        timerRunning ? pauseTaskTimer(currentTask.id) : startTaskTimer(currentTask.id)
-                      }
+                      onClick={() => {
+                        if (timerRunning) {
+                          pauseTaskTimer(currentTask.id);
+                          pauseTaskLeg(currentTask.id);
+                        } else {
+                          startTaskTimer(currentTask.id);
+                          startTaskLeg(currentTask.id);
+                        }
+                      }}
                       className={`p-1 rounded text-white ${
                         timerRunning ? 'bg-amber-500 hover:bg-amber-600' : 'bg-blue-600 hover:bg-blue-700'
                       }`}
@@ -780,7 +827,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
                         <span>
-                          {formatTime12Hour(ct.sdt)} ({ct.estimatedDuration}m) &bull; Started: {formatIsoStamp(ct.startedAt || ct.pushedToActiveAt)}
+                          {formatTime12Hour(ct.sdt)} ({ct.estimatedDuration}m) &bull; Started: {formatIsoStamp(ct.startedAt)} &bull; Logged: {getTaskLegsTotalMinutes(ct, nowMs)}m
                         </span>
                         <div className="flex items-center gap-1.5 font-sans">
                           <button
@@ -1050,7 +1097,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
             {/* 1. CURRENT FOCUS CARD AT TOP OF QUEUE */}
             {currentTask && (
-              <div className="p-2.5 rounded-lg border-2 border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 shadow-sm">
+              <div className={`p-2.5 rounded-lg border-2 shadow-sm ${
+                currentTask.isEmptyTimeTask
+                  ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
+                  : 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+              }`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
                     <span className="font-bold text-blue-700 dark:text-blue-300 shrink-0">#1</span>
@@ -1060,34 +1111,40 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           {currentTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-blue-200 text-blue-900 dark:bg-blue-900 dark:text-blue-200 px-1.5 py-0.2 rounded uppercase font-bold">
-                          Current Focus
+                          {currentTask.isEmptyTimeTask ? 'Empty Fallback' : 'Current Focus'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-blue-600 dark:text-blue-400 font-mono">{formatTime12Hour(currentTask.sdt)}</span>
                         <span>&bull; {currentTask.estimatedDuration}m</span>
-                        <span>&bull; Tag: {currentTask.dayTypeTag}</span>
+                        <span>&bull; {getTaskLegsTotalMinutes(currentTask, nowMs)}m logged</span>
                         {currentTask.pushToCalendar && <span>&bull; ⇄ Sync</span>}
                       </div>
                     </div>
                   </div>
                   {/* Move Down button on Current Task */}
-                  <div className="flex items-center space-x-0.5 shrink-0">
-                    <button
-                      onClick={() => moveTaskDown(currentTask.id)}
-                      title="Move Down in Queue (Switch Active Focus)"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {!currentTask.isEmptyTimeTask && (
+                    <div className="flex items-center space-x-0.5 shrink-0">
+                      <button
+                        onClick={() => moveTaskDown(currentTask.id)}
+                        title="Move Down in Queue (Switch Active Focus)"
+                        className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {/* 2. Up Next Item highlighted */}
             {upNextTask && (
-              <div className="p-2.5 rounded-lg border-2 border-emerald-400/80 dark:border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/30">
+              <div className={`p-2.5 rounded-lg border-2 ${
+                upNextTask.isEmptyTimeTask
+                  ? 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                  : 'border-emerald-400/80 dark:border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/30'
+              }`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
                     <span className="font-bold text-emerald-700 dark:text-emerald-300 shrink-0">#2</span>
@@ -1097,35 +1154,41 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           {upNextTask.title}
                         </span>
                         <span className="text-[9px] font-mono bg-emerald-200 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 px-1.5 py-0.2 rounded uppercase font-bold">
-                          Up Next
+                          {upNextTask.isEmptyTimeTask ? 'Always-On Fallback' : 'Up Next'}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-emerald-600 dark:text-emerald-400 font-mono">{formatTime12Hour(upNextTask.sdt)}</span>
                         <span>&bull; {upNextTask.estimatedDuration}m</span>
-                        <span>&bull; Tag: {upNextTask.dayTypeTag}</span>
+                        {getTaskLegsTotalMinutes(upNextTask, nowMs) > 0 && (
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">&bull; {getTaskLegsTotalMinutes(upNextTask, nowMs)}m logged</span>
+                        )}
                         {upNextTask.pushToCalendar && <span>&bull; ⇄ Sync</span>}
                       </div>
                     </div>
                   </div>
                   {/* Move Up & Down Buttons for Up Next */}
                   <div className="flex items-center space-x-0.5 shrink-0">
+                    {!upNextTask.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => moveTaskUp(upNextTask.id)}
+                          title="Move Up (Promote to Current Focus)"
+                          className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => moveTaskDown(upNextTask.id)}
+                          title="Move Down in Queue"
+                          className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                     <button
-                      onClick={() => moveTaskUp(upNextTask.id)}
-                      title="Move Up (Promote to Current Focus)"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-500 hover:text-white transition-colors"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => moveTaskDown(upNextTask.id)}
-                      title="Move Down in Queue"
-                      className="p-1.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-blue-500 hover:text-white transition-colors"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => updateTask(upNextTask.id, { status: 'in_progress' })}
+                      onClick={() => promoteTaskToFocus(upNextTask.id)}
                       title="Promote directly to focus"
                       className="p-1.5 rounded bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 ml-0.5"
                     >
@@ -1175,7 +1238,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             {nextInQueue.map((task, idx) => (
               <div
                 key={task.id}
-                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+                className={`p-2.5 rounded-lg border transition-colors ${
+                  task.isEmptyTimeTask
+                    ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start space-x-2 min-w-0 flex-1">
@@ -1183,19 +1250,29 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       #{idx + 3}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
-                        {task.title}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
+                          {task.title}
+                        </span>
+                        {task.isEmptyTimeTask && (
+                          <span className="text-[9px] font-mono bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.2 rounded uppercase font-bold">
+                            Empty Fallback
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
                         <span className="font-semibold text-slate-700 dark:text-slate-300 font-mono">{formatTime12Hour(task.sdt)}</span>
                         <span>&bull; {task.estimatedDuration}m</span>
+                        {getTaskLegsTotalMinutes(task, nowMs) > 0 && (
+                          <span className="text-blue-600 dark:text-blue-400 font-semibold">• {getTaskLegsTotalMinutes(task, nowMs)}m logged</span>
+                        )}
                         {task.itemType === 'reminder' && (
                           <span className="text-rose-600 font-semibold">• 🚨 Urgent Reminder</span>
                         )}
                         {task.isShadow && (
                           <span className="text-violet-600 font-semibold">• Shadow</span>
                         )}
-                        {task.estimatedDuration === 0 && (
+                        {task.estimatedDuration === 0 && !task.isEmptyTimeTask && (
                           <span className="text-blue-500 font-semibold">• (0m Checkpoint)</span>
                         )}
                         {task.pushToCalendar && <span>&bull; ⇄ Sync</span>}
@@ -1204,20 +1281,24 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </div>
                   {/* Move Up, Move Down, Promote, Delete */}
                   <div className="flex items-center space-x-0.5 font-sans">
-                    <button
-                      onClick={() => moveTaskUp(task.id)}
-                      title="Move Up in Queue"
-                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => moveTaskDown(task.id)}
-                      title="Move Down in Queue"
-                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                    </button>
+                    {!task.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => moveTaskUp(task.id)}
+                          title="Move Up in Queue"
+                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => moveTaskDown(task.id)}
+                          title="Move Down in Queue"
+                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-blue-600"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                     <button
                       onClick={() => promoteTaskToFocus(task.id)}
                       title="Promote to focus (runs simultaneously if one task is Shadow)"
@@ -1225,20 +1306,24 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                     >
                       <Play className="w-3 h-3" />
                     </button>
-                    <button
-                      onClick={() => returnTaskToInventory(task.id)}
-                      title="Move back to Task Inventory"
-                      className="p-1 text-slate-400 hover:text-indigo-600"
-                    >
-                      <Archive className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => deleteTask(task.id)}
-                      title="Remove"
-                      className="p-1 text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                    {!task.isEmptyTimeTask && (
+                      <>
+                        <button
+                          onClick={() => returnTaskToInventory(task.id)}
+                          title="Move back to Task Inventory"
+                          className="p-1 text-slate-400 hover:text-indigo-600"
+                        >
+                          <Archive className="w-3 h-3" />
+                        </button>
+                        <button
+                          onClick={() => deleteTask(task.id)}
+                          title="Remove"
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1254,13 +1339,67 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
           {/* Bottom-Right: Task Inventory (Directly below Next in Queue) */}
           {(() => {
-            const filteredInventory =
-              inventoryGoalFilter === 'all'
-                ? inventoryTasks
-                : inventoryTasks.filter(t => t.goalId === inventoryGoalFilter);
+            const liveGoalsList = goals;
             const inventoryGoalIds = Array.from(
               new Set(inventoryTasks.map(t => t.goalId).filter((gId): gId is string => Boolean(gId)))
             );
+            const activeInventoryGoalFilter =
+              inventoryGoalFilter === 'all' || inventoryGoalIds.includes(inventoryGoalFilter)
+                ? inventoryGoalFilter
+                : 'all';
+            const filteredInventory =
+              activeInventoryGoalFilter === 'all'
+                ? inventoryTasks
+                : inventoryTasks.filter(t => t.goalId === activeInventoryGoalFilter);
+
+            const inventoryGroups: { key: string; goalId?: string; label: string; items: Task[] }[] = [];
+            const groupMap = new Map<string, { key: string; goalId?: string; label: string; items: Task[] }>();
+
+            for (const inv of filteredInventory) {
+              const gKey = inv.goalId || '__general__';
+              let group = groupMap.get(gKey);
+              if (!group) {
+                const g = inv.goalId ? goals.find(item => item.id === inv.goalId) : undefined;
+                const label = g ? g.name.split('—')[0].trim() : 'General / Unassigned';
+                group = { key: gKey, goalId: inv.goalId, label, items: [] };
+                groupMap.set(gKey, group);
+                inventoryGroups.push(group);
+              }
+              group.items.push(inv);
+            }
+
+            const handleQuickAddInventoryTask = (goalIdForGroup?: string) => {
+              const trimmed = newInvTitle.trim();
+              if (!trimmed) return;
+              const dur = Math.max(0, Number(newInvDuration) || 30);
+              const linkedGoal = goalIdForGroup ? liveGoalsList.find(g => g.id === goalIdForGroup) : undefined;
+              addTask({
+                itemType: linkedGoal?.type === 'routine' ? 'routine' : 'regular',
+                title: trimmed,
+                description: linkedGoal ? `Inventory task for goal "${linkedGoal.name}".` : 'Added directly to Task Inventory.',
+                goalId: goalIdForGroup,
+                estimatedDuration: dur,
+                taskQuantity: 1,
+                repeat: 'none',
+                reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
+                pushToCalendar: false,
+                dayTypeTag: 'both',
+                status: 'inventory'
+              });
+              setNewInvTitle('');
+              setAddingInvGoalId(null);
+            };
+
+            const handleDeleteInventoryGroup = (label: string, items: Task[]) => {
+              if (items.length === 0) return;
+              if (
+                window.confirm(
+                  `Delete all ${items.length} inventory task(s) in "${label}"?`
+                )
+              ) {
+                deleteTasks(items.map(t => t.id));
+              }
+            };
 
             return (
               <div className="lg:flex-[2] lg:min-h-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col lg:overflow-hidden">
@@ -1283,6 +1422,23 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           <span>Push Next</span>
                         </button>
                       )}
+                      {filteredInventory.length > 1 && (
+                        <button
+                          onClick={() =>
+                            handleDeleteInventoryGroup(
+                              activeInventoryGoalFilter === 'all'
+                                ? 'All Filtered Inventory'
+                                : inventoryGroups[0]?.label || 'Selected Goal',
+                              filteredInventory
+                            )
+                          }
+                          title="Delete all tasks currently shown in Task Inventory"
+                          className="flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-sans font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 dark:border-rose-800 transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete Group</span>
+                        </button>
+                      )}
                       <span className="text-[11px] font-mono font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 px-2 py-0.5 rounded-full">
                         {filteredInventory.length}
                       </span>
@@ -1291,7 +1447,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
                   {inventoryGoalIds.length > 0 && (
                     <select
-                      value={inventoryGoalFilter}
+                      value={activeInventoryGoalFilter}
                       onChange={e => setInventoryGoalFilter(e.target.value)}
                       className="w-full text-[11px] font-sans px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
                     >
@@ -1307,60 +1463,208 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       })}
                     </select>
                   )}
+
+                  {/* Quick-surface goals with Dual Effort & Tasks quotas that currently have 0 inventory tasks */}
+                  {(() => {
+                    const unpopulated = liveGoalsList
+                      .map(g => {
+                        if (g.metricType !== 'dual_effort_tasks' || !g.targetHours || !g.targetTasks) return null;
+                        const linked = tasks.filter(t => !t.isPastSnapshot && t.goalId === g.id);
+                        const invCount = linked.filter(t => t.status === 'inventory').length;
+                        if (invCount > 0) return null;
+                        const consumed = Math.max(g.completedTasksCount || 0, linked.length);
+                        const remaining = Math.max(0, Math.floor(g.targetTasks) - consumed);
+                        if (remaining <= 0) return null;
+                        const remHrs = Math.max(0.25, g.targetHours - (g.loggedHours || 0));
+                        return { goal: g, remaining, remHrs };
+                      })
+                      .filter((x): x is { goal: typeof liveGoalsList[number]; remaining: number; remHrs: number } => Boolean(x));
+
+                    if (unpopulated.length === 0) return null;
+                    return (
+                      <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1.5 font-sans">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                          Goals With Unpopulated Quota (0 in Inventory)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unpopulated.map(({ goal: ug, remaining, remHrs }) => (
+                            <button
+                              key={ug.id}
+                              onClick={() => {
+                                generateInventoryTasksForGoal(ug.id);
+                                setInventoryGoalFilter(ug.id);
+                              }}
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-colors"
+                              title={`Generate ${remaining} inventory tasks (${remHrs}h remaining) for ${ug.name}`}
+                            >
+                              <span>
+                                🎯 {ug.name.split('—')[0].trim()} · Populate {remaining} ({remHrs}h)
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2 font-mono text-xs">
-                  {filteredInventory.length === 0 ? (
+                <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-3 font-mono text-xs">
+                  {inventoryGroups.length === 0 ? (
                     <div className="text-center py-6 text-slate-400 font-sans text-xs">
-                      No tasks in inventory. Create a Goal with effort hours &amp; tasks to populate it.
+                      No tasks in inventory yet. Create a Goal or add an Inventory task.
                     </div>
                   ) : (
-                    filteredInventory.map(task => {
-                      const goal = goals.find(g => g.id === task.goalId);
+                    inventoryGroups.map(group => {
+                      const groupGoal = group.goalId ? liveGoalsList.find(item => item.id === group.goalId) : undefined;
+                      const groupConsumed = groupGoal
+                        ? Math.max(
+                            groupGoal.completedTasksCount || 0,
+                            tasks.filter(t => !t.isPastSnapshot && t.goalId === groupGoal.id && t.status !== 'inventory').length
+                          )
+                        : 0;
+                      const groupRemainingQuota =
+                        groupGoal && groupGoal.metricType === 'dual_effort_tasks' && groupGoal.targetTasks && groupGoal.targetHours && group.items.length === 0
+                          ? Math.max(0, Math.floor(groupGoal.targetTasks) - groupConsumed)
+                          : 0;
+
                       return (
-                        <div
-                          key={task.id}
-                          className="p-2 rounded-lg border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/30 dark:bg-indigo-950/20 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="font-sans font-semibold text-slate-800 dark:text-slate-200 truncate">
-                              {task.title}
-                            </div>
-                            <div className="flex items-center space-x-2 text-[10px] text-slate-500 mt-0.5">
-                              <span>{task.estimatedDuration}m</span>
-                              {goal && (
-                                <span className="truncate font-sans text-indigo-600 dark:text-indigo-400">
-                                  &bull; {goal.name.split('—')[0].trim()}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-1 shrink-0 font-sans">
+                      <div key={group.key} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/60">
+                          <span className="text-[11px] font-sans font-bold text-indigo-800 dark:text-indigo-200 truncate">
+                            🎯 {group.label} ({group.items.length})
+                          </span>
+                          <div className="flex items-center space-x-1 shrink-0">
+                            {groupRemainingQuota > 0 && groupGoal && (
+                              <button
+                                onClick={() => generateInventoryTasksForGoal(groupGoal.id)}
+                                title={`Auto-generate ${groupRemainingQuota} remaining quota tasks into Inventory`}
+                                className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors"
+                              >
+                                <span>+ Populate {groupRemainingQuota}</span>
+                              </button>
+                            )}
                             <button
-                              onClick={() => promoteTaskToFocus(task.id)}
-                              title="Push directly into Active Focus (runs simultaneously with Shadow task)"
-                              className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                              onClick={() => {
+                                setAddingInvGoalId(prev => (prev === group.key ? null : group.key));
+                                setNewInvTitle('');
+                                setNewInvDuration('30');
+                              }}
+                              title={`Add task directly into ${group.label} inventory`}
+                              className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
                             >
-                              <Play className="w-2.5 h-2.5" />
-                              <span>Focus</span>
+                              <span>+ Task</span>
                             </button>
-                            <button
-                              onClick={() => pushInventoryTaskToQueue(task.id)}
-                              title="Push into Next in Queue"
-                              className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-                            >
-                              <ArrowUpRight className="w-3 h-3" />
-                              <span>Push</span>
-                            </button>
-                            <button
-                              onClick={() => deleteTask(task.id)}
-                              title="Remove from inventory"
-                              className="p-1 text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                            {group.items.length > 0 && (
+                              <button
+                                onClick={() => handleDeleteInventoryGroup(group.label, group.items)}
+                                title={`Delete all ${group.items.length} task(s) in ${group.label}`}
+                                className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/60 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete Group</span>
+                              </button>
+                            )}
                           </div>
                         </div>
+
+                        {addingInvGoalId === group.key && (
+                          <div className="p-2 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 flex flex-wrap items-center gap-1.5 font-sans">
+                            <input
+                              type="text"
+                              value={newInvTitle}
+                              onChange={e => setNewInvTitle(e.target.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleQuickAddInventoryTask(group.goalId);
+                                }
+                              }}
+                              placeholder={`New task for ${group.label}...`}
+                              className="flex-1 min-w-[140px] px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                            />
+                            <input
+                              type="number"
+                              min="1"
+                              value={newInvDuration}
+                              onChange={e => setNewInvDuration(e.target.value)}
+                              title="Estimated duration (minutes)"
+                              className="w-14 px-1.5 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                            />
+                            <span className="text-[10px] text-slate-500">m</span>
+                            <button
+                              type="button"
+                              onClick={() => handleQuickAddInventoryTask(group.goalId)}
+                              className="px-2.5 py-1 rounded text-[10px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        )}
+
+                        {group.items.length === 0 ? (
+                          <div className="px-2.5 py-2.5 rounded-lg border border-dashed border-slate-200 dark:border-slate-800 text-[11px] font-sans text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                            {groupRemainingQuota > 0 && groupGoal ? (
+                              <>
+                                <span>
+                                  0 in inventory ({groupRemainingQuota} of {groupGoal.targetTasks} quota tasks unpopulated).
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => generateInventoryTasksForGoal(groupGoal.id)}
+                                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] shadow-sm"
+                                >
+                                  Populate {groupRemainingQuota} Remaining Tasks
+                                </button>
+                              </>
+                            ) : (
+                              <span>
+                                No backlog tasks yet — click <strong className="text-indigo-600 dark:text-indigo-400">+ Task</strong> to add one.
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          group.items.map(task => (
+                          <div
+                            key={task.id}
+                            className="p-2 rounded-lg border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/30 dark:bg-indigo-950/20 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-sans font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                {task.title}
+                              </div>
+                              <div className="flex items-center space-x-2 text-[10px] text-slate-500 mt-0.5">
+                                <span>{task.estimatedDuration}m</span>
+                              </div>
+                            </div>
+                            <div className="flex items-center space-x-1 shrink-0 font-sans">
+                              <button
+                                onClick={() => promoteTaskToFocus(task.id)}
+                                title="Push directly into Active Focus (runs simultaneously with Shadow task)"
+                                className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                              >
+                                <Play className="w-2.5 h-2.5" />
+                                <span>Focus</span>
+                              </button>
+                              <button
+                                onClick={() => pushInventoryTaskToQueue(task.id)}
+                                title="Push into Next in Queue"
+                                className="inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                              >
+                                <ArrowUpRight className="w-3 h-3" />
+                                <span>Push</span>
+                              </button>
+                              <button
+                                onClick={() => deleteTask(task.id)}
+                                title="Remove from inventory"
+                                className="p-1 text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                        )}
+                      </div>
                       );
                     })
                   )}
@@ -1419,18 +1723,29 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
 
           {/* Current Day-Type Badge */}
           <div className="flex items-center space-x-2 shrink-0">
-            <span className="text-slate-500 font-sans text-xs">Day Status:</span>
-            <span
-              className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border font-mono ${
-                currentDayType === 'workday'
+            <span className="text-slate-500 font-sans text-xs">Day Status ({liveTodayStr}):</span>
+            <button
+              type="button"
+              onClick={() => {
+                const next =
+                  liveTodayDayType === 'workday'
+                    ? 'holiday'
+                    : liveTodayDayType === 'holiday'
+                    ? 'partial'
+                    : 'workday';
+                setDayClassification([liveTodayStr], next);
+              }}
+              title="Click to switch today's day status (Workday / Holiday / Partial)"
+              className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border font-mono cursor-pointer transition-colors hover:opacity-90 ${
+                liveTodayDayType === 'workday'
                   ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
-                  : currentDayType === 'holiday'
+                  : liveTodayDayType === 'holiday'
                   ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                   : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
               }`}
             >
-              Day: [{currentDayType.toUpperCase()}]
-            </span>
+              Day: [{liveTodayDayType.toUpperCase()}]
+            </button>
           </div>
         </div>
       </footer>

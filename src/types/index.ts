@@ -26,7 +26,9 @@ export interface Goal {
   isShadow?: boolean;
   autoPush?: boolean;
   countInventoryInBudget?: boolean;
-  inventoryBudgetMonth?: string; // YYYY-MM
+  inventoryBudgetMonth?: string; // Legacy single YYYY-MM
+  inventoryBudgetFromMonth?: string; // YYYY-MM (inclusive)
+  inventoryBudgetToMonth?: string; // YYYY-MM (inclusive)
 }
 
 export type TaskItemType = 'regular' | 'routine' | 'reminder';
@@ -52,12 +54,20 @@ export interface EffectiveRange {
 
 export type TaskRecurrence = 'none' | 'daily' | 'weekday' | 'holiday' | 'weekly' | 'monthly' | 'yearly';
 
+export interface TaskTimeLeg {
+  start: string; // ISO timestamp
+  end?: string; // ISO timestamp
+  minutes: number;
+}
+
 export interface TaskCompletionLog {
   date: string; // YYYY-MM-DD
   loggedMinutes: number;
   completedAt: string;
   pushedToActiveAt?: string;
   startedAt?: string;
+  endedAt?: string;
+  timeLegs?: TaskTimeLeg[];
 }
 
 export interface TaskTimerSession {
@@ -82,12 +92,17 @@ export interface Task extends EffectiveRange {
   pushToCalendar: boolean;
   isShadow?: boolean;
   autoPush?: boolean;
+  isEmptyTimeTask?: boolean;
+  manualOrderPinned?: boolean;
   dayTypeTag: DayTypeFilter;
   status: TaskStatus;
   loggedTimeMinutes: number;
   order: number;
   pushedToActiveAt?: string;
   startedAt?: string;
+  endedAt?: string;
+  activeLegStartedAt?: string;
+  timeLegs?: TaskTimeLeg[];
   timerStartedAt?: string; // ISO when Play is currently running
   accumulatedActiveSeconds?: number; // Total paused/stopped seconds
   timerSessions?: TaskTimerSession[];
@@ -176,4 +191,4 @@ export interface GapLogEntry {
   note?: string;
 }
 
-export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal' | 'notes';
+export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal' | 'notes' | 'audit';

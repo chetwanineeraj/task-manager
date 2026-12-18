@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayTypeFilter, Task, TaskItemType, TaskRecurrence, TaskStatus } from '../../types';
-import { clampDateTimeToMinDate, formatTime12Hour, fromDateTimeLocalValue, getTodayDateStr, toDateTimeLocalValue, toTimeInputValue } from '../../utils/dateUtils';
+import { clampDateTimeToMinDate, extractTimePart, formatTime12Hour, fromDateTimeLocalValue, getTodayDateStr, toDateTimeLocalValue, toTimeInputValue } from '../../utils/dateUtils';
 import { X, Bell, Share2, Edit3, Info, Repeat } from 'lucide-react';
 
 interface EditTaskModalProps {
@@ -264,7 +264,22 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({ isOpen, onClose, t
                     type="radio"
                     name="editReminderToggle"
                     checked={reminderEnabled}
-                    onChange={() => setReminderEnabled(true)}
+                    onChange={() => {
+                      setReminderEnabled(true);
+                      const sdtDate = (sdt || '').trim().split(/[ T]/)[0] || '';
+                      const sdtTime = extractTimePart(sdt);
+                      if (!reminderDate.trim() && /^\d{4}-\d{2}-\d{2}$/.test(sdtDate)) {
+                        setReminderDate(sdtDate);
+                      } else if (!reminderDate.trim()) {
+                        setReminderDate(todayStr);
+                      }
+                      if (!reminderTime.trim() && sdtTime) {
+                        setReminderTime(sdtTime);
+                      }
+                      if ((!reminderDuration.trim() || reminderDuration === '0') && timeMinutes && timeMinutes !== '0') {
+                        setReminderDuration(timeMinutes);
+                      }
+                    }}
                     className="mr-1.5 text-blue-600 focus:ring-blue-500"
                   />
                   Yes

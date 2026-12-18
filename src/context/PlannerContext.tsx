@@ -36,10 +36,12 @@ import {
 } from '../data/initialData';
 import {
   clampDateTimeToMinDate,
+  compareQueueTasks,
   computeEndDateTime,
   extractTimePart,
   findNextMatchingDate,
   formatDate,
+  getTaskLegsTotalMinutes,
   getTodayDateStr,
   getYesterdayDateStr,
   isReminderForDate,
@@ -94,9 +96,12 @@ interface PlannerContextType {
   clearGapLogs: () => void;
 
   // Task Actions
-  addTask: (task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>) => Task;
+  addTask: (
+    task: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'> & { status?: TaskStatus }
+  ) => Task;
   updateTask: (id: string, updates: Partial<Task>) => void;
   deleteTask: (id: string) => void;
+  deleteTasks: (ids: string[]) => void;
   completeTask: (id: string, actualMinutes?: number, targetDateStr?: string) => void;
   skipTask: (id: string, targetDateStr?: string) => void;
   reorderTasks: (reorderedTasks: Task[]) => void;
@@ -110,10 +115,13 @@ interface PlannerContextType {
   startTaskTimer: (id: string) => void;
   pauseTaskTimer: (id: string) => void;
   resetTaskTimer: (id: string) => void;
+  startTaskLeg: (id: string) => void;
+  pauseTaskLeg: (id: string) => void;
   
   // Goal Actions
   addGoal: (goal: Omit<Goal, 'id' | 'completionPercentage'>) => Goal;
   updateGoal: (id: string, updates: Partial<Goal>) => void;
+  generateInventoryTasksForGoal: (goalId: string, goalOverride?: Goal) => number;
   deleteGoal: (id: string, taskAction: 'reassign' | 'archive', newGoalId?: string) => void;
 
   // Routine Actions
@@ -181,6 +189,66 @@ interface PlannerContextType {
 const PlannerContext = createContext<PlannerContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'goal_driven_planner_state_v1';
+const EMPTY_TIME_TASK_ID = 'task-empty-time';
+
+function createEmptyTimeTask(): Task {
+  return {
+    id: EMPTY_TIME_TASK_ID,
+    itemType: 'regular',
+    title: 'Empty Time (Idle / Unallocated)',
+    description: 'Always-available fallback queue slot when no scheduled task is active.',
+    estimatedDuration: 0,
+    taskQuantity: 1,
+    repeat: 'none',
+    reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
+    pushToCalendar: false,
+    isEmptyTimeTask: true,
+    dayTypeTag: 'both',
+    status: 'pending',
+    loggedTimeMinutes: 0,
+    order: 999999
+  };
+}
+
+function ensureEmptyTimeTask(list: Task[]): Task[] {
+  const existing = list.find(t => !t.isPastSnapshot && (t.isEmptyTimeTask || t.id === EMPTY_TIME_TASK_ID));
+  if (!existing) {
+    return [...list, createEmptyTimeTask()];
+  }
+  if (
+    !existing.isEmptyTimeTask ||
+    (existing.status !== 'pending' && existing.status !== 'in_progress') ||
+    existing.order < 999999
+  ) {
+    return list.map(t =>
+      t.id === existing.id
+        ? {
+            ...t,
+            isEmptyTimeTask: true,
+            status: t.status === 'in_progress' ? ('in_progress' as TaskStatus) : ('pending' as TaskStatus),
+            order: 999999
+          }
+        : t
+    );
+  }
+  return list;
+}
+
+function closeActiveLeg(task: Task, now: Date): Task {
+  if (!task.activeLegStartedAt) return task;
+  const startMs = new Date(task.activeLegStartedAt).getTime();
+  const nowIso = now.toISOString();
+  const legMins = Number.isNaN(startMs)
+    ? 0
+    : Math.max(0, Math.round((now.getTime() - startMs) / 60000));
+  const nextLegs = [...(task.timeLegs || []), { start: task.activeLegStartedAt, end: nowIso, minutes: legMins }];
+  return {
+    ...task,
+    activeLegStartedAt: undefined,
+    timeLegs: nextLegs,
+    lastUpdated: nowIso
+  };
+}
 
 export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Navigation
@@ -195,12 +263,12 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [tasks, setTasks] = useState<Task[]>(() => {
     const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_tasks`);
-    if (!saved) return INITIAL_TASKS;
+    if (!saved) return ensureEmptyTimeTask(INITIAL_TASKS);
     try {
       const parsed: Task[] = JSON.parse(saved);
       const fallbackDate = getTodayDateStr();
       // Migrate any previously completed repeating task into per-date completion tracking
-      return parsed.map(t => {
+      const migrated = parsed.map(t => {
         if (!t.isPastSnapshot && isTaskRepeating(t) && t.status === 'completed') {
           const completedDate =
             t.completedAt?.split(' ')[0] ||
@@ -226,8 +294,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         return t;
       });
+      return ensureEmptyTimeTask(migrated);
     } catch {
-      return INITIAL_TASKS;
+      return ensureEmptyTimeTask(INITIAL_TASKS);
     }
   });
 
@@ -457,7 +526,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         if (shouldApply) {
           const nextGoals = remote.goals || [];
-          const nextTasks = remote.tasks || [];
+          const nextTasks = ensureEmptyTimeTask(remote.tasks || []);
           const nextRoutines = remote.routines || [];
           const nextDayEvents = remote.dayEvents || [];
           const nextClassifications = remote.dayClassifications || {};
@@ -640,6 +709,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     else if (activeTab === 'budget') setViewDropdownSelection('Future Month Budget Planner (Month #2)');
     else if (activeTab === 'cal') setViewDropdownSelection('Visual Google Calendar Grid');
     else if (activeTab === 'notes') setViewDropdownSelection('Notes & Audit Trail');
+    else if (activeTab === 'audit') setViewDropdownSelection('Time Audit (Logged vs Unlogged)');
   }, [activeTab]);
 
   const addNote: PlannerContextType['addNote'] = ({
@@ -687,10 +757,13 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // Add Task with automatic Outbound 2-Way Sync
-  const addTask = (taskData: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'>): Task => {
+  const addTask = (
+    taskData: Omit<Task, 'id' | 'order' | 'status' | 'loggedTimeMinutes'> & { status?: TaskStatus }
+  ): Task => {
     const id = 'task-' + Date.now();
     const todayStr = getTodayDateStr();
     const nowIso = new Date().toISOString();
+    const resolvedStatus: TaskStatus = taskData.status || 'pending';
     const linkedGoal = taskData.goalId ? goals.find(g => g.id === taskData.goalId) : undefined;
     const resolvedIsShadow =
       taskData.isShadow !== undefined ? taskData.isShadow : Boolean(linkedGoal?.isShadow);
@@ -700,16 +773,18 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? { ...taskData.reminder, isUrgent: true, autoPush: taskData.reminder.autoPush ?? resolvedAutoPush }
       : taskData.reminder;
 
+    const nonEmptyCount = tasks.filter(t => !t.isEmptyTimeTask).length;
+    const { status: _ignoredStatus, ...restTaskData } = taskData;
     const newTask: Task = {
-      ...taskData,
+      ...restTaskData,
       isShadow: resolvedIsShadow,
       autoPush: resolvedAutoPush,
       reminder: resolvedReminder,
       id,
-      order: tasks.length + 1,
-      status: 'pending',
+      order: nonEmptyCount + 1,
+      status: resolvedStatus,
       loggedTimeMinutes: 0,
-      pushedToActiveAt: nowIso,
+      startedAt: resolvedStatus === 'inventory' ? undefined : nowIso,
       lastUpdated: nowIso
     };
 
@@ -721,11 +796,6 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     newTask.edt = cleanEdt;
 
     const todayDayType = resolveDayType(todayStr, dayClassifications);
-    if ((resolvedAutoPush || resolvedReminder?.autoPush) && isTaskScheduledOnDate(newTask, todayStr, todayDayType)) {
-      newTask.status = 'in_progress';
-      newTask.startedAt = nowIso;
-    }
-
     if (isTaskRepeating(newTask)) {
       const sdtDate = cleanSdt.split(' ')[0] || cleanSdt.split('T')[0] || todayStr;
       if (!newTask.effectiveFrom) {
@@ -734,6 +804,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (newTask.reminder?.enabled && !newTask.reminder.date) {
         newTask.reminder = { ...newTask.reminder, date: newTask.effectiveFrom };
       }
+    }
+
+    if ((resolvedAutoPush || resolvedReminder?.autoPush) && isTaskScheduledOnDate(newTask, todayStr, todayDayType)) {
+      newTask.status = 'in_progress';
+      newTask.startedAt = nowIso;
     }
 
     if (newTask.pushToCalendar && syncEnabled) {
@@ -911,52 +986,71 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
-  // Delete Task (preserves past calendar days if task had past presence)
-  const deleteTask = (id: string) => {
-    const t = tasks.find(item => item.id === id && !item.isPastSnapshot);
-    if (!t) return;
-
-    if (t.externalEventId && syncEnabled) {
-      setExternalEvents(prev => prev.filter(e => e.id !== t.externalEventId));
-      addSyncLog({
-        direction: 'outbound',
-        entityType: 'task',
-        title: t.title,
-        action: 'delete',
-        status: 'synced',
-        details: `Deleted task "${t.title}" and purged external calendar event`
-      });
+  // Delete one or many Tasks (preserves past calendar days if task had past presence; never removes persistent Empty Time task)
+  const deleteTasks = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const toDelete = tasks.filter(item => idSet.has(item.id) && !item.isEmptyTimeTask && !item.isPastSnapshot);
+    const deletableIds = new Set(toDelete.map(t => t.id));
+    if (deletableIds.size === 0) return;
+    if (syncEnabled) {
+      const extIdsToRemove = new Set(
+        toDelete.map(t => t.externalEventId).filter((extId): extId is string => Boolean(extId))
+      );
+      if (extIdsToRemove.size > 0) {
+        setExternalEvents(prev => prev.filter(e => !extIdsToRemove.has(e.id)));
+        toDelete.forEach(t => {
+          if (t.externalEventId) {
+            addSyncLog({
+              direction: 'outbound',
+              entityType: 'task',
+              title: t.title,
+              action: 'delete',
+              status: 'synced',
+              details: `Deleted task "${t.title}" and purged external calendar event`
+            });
+          }
+        });
+      }
     }
 
     const todayStr = getTodayDateStr();
     const yesterdayStr = getYesterdayDateStr();
-    const taskDate = (t.sdt || '').split(' ')[0] || (t.sdt || '').split('T')[0];
-    const hasPastPresence =
-      Boolean(taskDate && taskDate < todayStr) ||
-      Boolean(t.effectiveFrom && t.effectiveFrom < todayStr) ||
-      Boolean(t.completedDates && t.completedDates.length > 0) ||
-      Boolean(t.completionLogs && t.completionLogs.length > 0) ||
-      Boolean(t.reminder?.enabled && (t.reminder.frequency !== 'once' || !t.reminder.date || t.reminder.date < todayStr));
-
-    if (hasPastPresence) {
-      setTasks(prev =>
-        prev.map(item =>
-          item.id === id
-            ? {
-                ...item,
-                status: 'archived' as TaskStatus,
-                effectiveUntil: yesterdayStr,
-                isPastSnapshot: true,
-                timerStartedAt: undefined,
-                lastUpdated: new Date().toISOString()
-              }
-            : item
-        )
+    const hasPastPresence = (t: Task) => {
+      const taskDate = (t.sdt || '').split(' ')[0] || (t.sdt || '').split('T')[0];
+      return (
+        Boolean(taskDate && taskDate < todayStr) ||
+        Boolean(t.effectiveFrom && t.effectiveFrom < todayStr) ||
+        Boolean(t.completedDates && t.completedDates.length > 0) ||
+        Boolean(t.completionLogs && t.completionLogs.length > 0) ||
+        Boolean(t.reminder?.enabled && (t.reminder.frequency !== 'once' || !t.reminder.date || t.reminder.date < todayStr))
       );
-    } else {
-      setTasks(prev => prev.filter(item => item.id !== id));
-    }
+    };
+
+    setTasks(prev => {
+      const next: Task[] = [];
+      for (const item of prev) {
+        if (!deletableIds.has(item.id)) {
+          next.push(item);
+          continue;
+        }
+        if (hasPastPresence(item)) {
+          next.push({
+            ...item,
+            status: 'archived' as TaskStatus,
+            effectiveUntil: yesterdayStr,
+            isPastSnapshot: true,
+            timerStartedAt: undefined,
+            activeLegStartedAt: undefined,
+            lastUpdated: new Date().toISOString()
+          });
+        }
+      }
+      return ensureEmptyTimeTask(next);
+    });
   };
+
+  const deleteTask = (id: string) => deleteTasks([id]);
 
   const rollUpGoalCompletion = (goalId: string | undefined, loggedDuration: number) => {
     if (!goalId) return;
@@ -1060,58 +1154,100 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const now = new Date();
     const nowIso = now.toISOString();
     const stoppedTask = stopAndAccumulateTaskTimer(task, nowIso);
-    const trackedMinutes = stoppedTask.accumulatedActiveSeconds
-      ? Math.max(1, Math.round(stoppedTask.accumulatedActiveSeconds / 60))
+    const closedPreview = closeActiveLeg(stoppedTask, now);
+    const trackedMinutes = closedPreview.accumulatedActiveSeconds
+      ? Math.max(1, Math.round(closedPreview.accumulatedActiveSeconds / 60))
       : 0;
+    const legsTotal = getTaskLegsTotalMinutes(closedPreview, now.getTime());
+
     const loggedDuration =
       actualMinutes !== undefined
         ? actualMinutes
         : trackedMinutes > 0
         ? trackedMinutes
+        : legsTotal > 0
+        ? legsTotal
         : task.estimatedDuration || task.reminder?.durationMinutes || 0;
+
     const dateStr = targetDateStr || formatDate(now);
     const timePart = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const completedTimestamp = `${dateStr} ${timePart}`;
     const repeating = isTaskRepeating(task);
 
-    // Update Task (per-date completion for repeating tasks; global status for one-off tasks)
+    // Update Task (Empty Time task resets to pending at bottom of queue; repeating logs per-date; one-off completes)
     setTasks(prev =>
       prev.map(t => {
         if (t.id !== id) return t;
-        const base = stopAndAccumulateTaskTimer(t, nowIso);
-        if (repeating) {
-          const completedDates = Array.from(new Set([...(base.completedDates || []), dateStr]));
-          const completionLogs = [
-            ...(base.completionLogs || []).filter(log => log.date !== dateStr),
+        const closed = closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), now);
+        if (t.isEmptyTimeTask) {
+          const nextLogs = [
+            ...(closed.completionLogs || []),
             {
               date: dateStr,
               loggedMinutes: loggedDuration,
               completedAt: completedTimestamp,
-              pushedToActiveAt: base.pushedToActiveAt,
-              startedAt: base.startedAt
+              pushedToActiveAt: closed.pushedToActiveAt,
+              startedAt: closed.startedAt,
+              endedAt: nowIso,
+              timeLegs: closed.timeLegs
             }
           ];
           return {
-            ...base,
-            status: base.status === 'in_progress' ? ('pending' as TaskStatus) : base.status,
+            ...closed,
+            status: 'pending' as TaskStatus,
+            order: 999999,
             accumulatedActiveSeconds: 0,
             timerStartedAt: undefined,
+            startedAt: undefined,
+            endedAt: nowIso,
+            timeLegs: [],
+            activeLegStartedAt: undefined,
+            completionLogs: nextLogs,
+            lastUpdated: nowIso
+          };
+        }
+        if (repeating) {
+          const completedDates = Array.from(new Set([...(closed.completedDates || []), dateStr]));
+          const completionLogs = [
+            ...(closed.completionLogs || []).filter(log => log.date !== dateStr),
+            {
+              date: dateStr,
+              loggedMinutes: loggedDuration,
+              completedAt: completedTimestamp,
+              pushedToActiveAt: closed.pushedToActiveAt,
+              startedAt: closed.startedAt,
+              endedAt: nowIso,
+              timeLegs: closed.timeLegs
+            }
+          ];
+          return {
+            ...closed,
+            status: closed.status === 'in_progress' ? ('pending' as TaskStatus) : closed.status,
+            manualOrderPinned: false,
+            accumulatedActiveSeconds: 0,
+            timerStartedAt: undefined,
+            timeLegs: [],
+            activeLegStartedAt: undefined,
             completedDates,
             completionLogs,
             lastUpdated: nowIso
           };
         }
         return {
-          ...base,
+          ...closed,
           status: 'completed',
           loggedTimeMinutes: loggedDuration,
+          startedAt: closed.startedAt,
+          endedAt: nowIso,
           completedAt: completedTimestamp,
           lastUpdated: nowIso
         };
       })
     );
 
-    rollUpGoalCompletion(task.goalId, loggedDuration);
+    if (!task.isEmptyTimeTask) {
+      rollUpGoalCompletion(task.goalId, loggedDuration);
+    }
   };
 
   const skipTask = (id: string, targetDateStr?: string) => {
@@ -1123,7 +1259,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setTasks(prev =>
       prev.map(t => {
-        if (t.id !== id) return t;
+        if (t.id !== id || t.isEmptyTimeTask) return t;
         if (isTaskRepeating(t)) {
           const skippedDates = Array.from(new Set([...(t.skippedDates || []), dateStr]));
           return {
@@ -1144,99 +1280,109 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const reorderTasks = (reorderedTasks: Task[]) => {
-    setTasks(reorderedTasks);
+    setTasks(ensureEmptyTimeTask(reorderedTasks));
   };
 
-  const moveTaskUp = (taskId: string) => {
+  const isTaskEligibleForDate = (t: Task, dateStr: string, dayType: DayType) => {
+    if (t.isEmptyTimeTask) return true;
+    return (
+      !isTaskCompletedOnDate(t, dateStr) &&
+      !isTaskSkippedOnDate(t, dateStr) &&
+      (!isTaskRepeating(t) || isTaskScheduledOnDate(t, dateStr, dayType))
+    );
+  };
+
+  const shiftQueueTask = (taskId: string, delta: -1 | 1) => {
+    const dateStr = getTodayDateStr();
+    const dayType = resolveDayType(dateStr, dayClassifications);
     setTasks(prev => {
-      // Get all active (in_progress & pending) live tasks in order
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
+      const curTask = prev.find(
+        t =>
+          !t.isPastSnapshot &&
+          !t.isEmptyTimeTask &&
+          t.status === 'in_progress' &&
+          isTaskEligibleForDate(t, dateStr, dayType)
+      );
       const pendingList = prev
-        .filter(t => !t.isPastSnapshot && t.status === 'pending')
-        .sort((a, b) => a.order - b.order);
+        .filter(
+          t =>
+            !t.isPastSnapshot &&
+            !t.isEmptyTimeTask &&
+            t.status === 'pending' &&
+            isTaskEligibleForDate(t, dateStr, dayType)
+        )
+        .sort(compareQueueTasks);
       const activeQueue = curTask ? [curTask, ...pendingList] : pendingList;
 
       const idx = activeQueue.findIndex(t => t.id === taskId);
-      if (idx <= 0) return prev; // already at top
+      const swapIdx = idx + delta;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= activeQueue.length) return prev;
 
       const newQueue = [...activeQueue];
       const target = newQueue[idx];
-      newQueue[idx] = newQueue[idx - 1];
-      newQueue[idx - 1] = target;
+      newQueue[idx] = newQueue[swapIdx];
+      newQueue[swapIdx] = target;
 
-      // New index 0 becomes in_progress; others become pending
+      const nowIso = new Date().toISOString();
       const updatedActive = newQueue.map((t, i) => ({
         ...t,
         order: i,
+        manualOrderPinned: true,
         status: (i === 0 ? 'in_progress' : 'pending') as TaskStatus,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: nowIso
       }));
 
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
-      );
+      const activeIds = new Set(activeQueue.map(t => t.id));
+      const otherTasks = prev.filter(t => !activeIds.has(t.id));
       return [...otherTasks, ...updatedActive];
     });
   };
 
+  const moveTaskUp = (taskId: string) => shiftQueueTask(taskId, -1);
+
   const sortQueueByTime = () => {
+    const dateStr = getTodayDateStr();
+    const dayType = resolveDayType(dateStr, dayClassifications);
     setTasks(prev => {
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
-      const pendingList = prev.filter(t => !t.isPastSnapshot && t.status === 'pending');
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
+      const curTask = prev.find(
+        t =>
+          !t.isPastSnapshot &&
+          !t.isEmptyTimeTask &&
+          t.status === 'in_progress' &&
+          isTaskEligibleForDate(t, dateStr, dayType)
+      );
+      const pendingList = prev.filter(
+        t =>
+          !t.isPastSnapshot &&
+          !t.isEmptyTimeTask &&
+          t.status === 'pending' &&
+          isTaskEligibleForDate(t, dateStr, dayType)
       );
 
       const allActive = curTask ? [curTask, ...pendingList] : pendingList;
       if (allActive.length <= 1) return prev;
 
-      // Sort all active tasks chronologically by scheduled time (sdt)
-      const sortedActive = [...allActive].sort((a, b) => {
-        const timeA = parseTimeToMinutes(a.sdt || '10:00');
-        const timeB = parseTimeToMinutes(b.sdt || '10:00');
-        return timeA - timeB;
-      });
+      const activeIds = new Set(allActive.map(t => t.id));
+      const otherTasks = prev.filter(t => !activeIds.has(t.id));
 
+      const sortedActive = [...allActive]
+        .map(t => ({ ...t, manualOrderPinned: false }))
+        .sort(compareQueueTasks);
+
+      const nowIso = new Date().toISOString();
       const updated = sortedActive.map((t, idx) => ({
         ...t,
         order: idx,
+        manualOrderPinned: false,
         status: (idx === 0 ? 'in_progress' : 'pending') as TaskStatus,
-        lastUpdated: new Date().toISOString()
+        lastUpdated: nowIso
       }));
 
       return [...otherTasks, ...updated];
     });
   };
 
-  const moveTaskDown = (taskId: string) => {
-    setTasks(prev => {
-      const curTask = prev.find(t => !t.isPastSnapshot && t.status === 'in_progress');
-      const pendingList = prev
-        .filter(t => !t.isPastSnapshot && t.status === 'pending')
-        .sort((a, b) => a.order - b.order);
-      const activeQueue = curTask ? [curTask, ...pendingList] : pendingList;
-
-      const idx = activeQueue.findIndex(t => t.id === taskId);
-      if (idx < 0 || idx >= activeQueue.length - 1) return prev; // already at bottom
-
-      const newQueue = [...activeQueue];
-      const target = newQueue[idx];
-      newQueue[idx] = newQueue[idx + 1];
-      newQueue[idx + 1] = target;
-
-      const updatedActive = newQueue.map((t, i) => ({
-        ...t,
-        order: i,
-        status: (i === 0 ? 'in_progress' : 'pending') as TaskStatus,
-        lastUpdated: new Date().toISOString()
-      }));
-
-      const otherTasks = prev.filter(
-        t => t.isPastSnapshot || (t.status !== 'in_progress' && t.status !== 'pending')
-      );
-      return [...otherTasks, ...updatedActive];
-    });
-  };
+  const moveTaskDown = (taskId: string) => shiftQueueTask(taskId, 1);
 
   const pushInventoryTaskToQueue = (taskId: string) => {
     const todayStr = getTodayDateStr();
@@ -1246,7 +1392,12 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const sdt = target.sdt?.trim() || `${todayStr} 10:00`;
     const edt = target.edt?.trim() || computeEndDateTime(sdt, target.estimatedDuration);
     const maxOrder = tasks
-      .filter(t => !t.isPastSnapshot && (t.status === 'pending' || t.status === 'in_progress'))
+      .filter(
+        t =>
+          !t.isPastSnapshot &&
+          !t.isEmptyTimeTask &&
+          (t.status === 'pending' || t.status === 'in_progress')
+      )
       .reduce((max, t) => Math.max(max, t.order), 0);
 
     const nowIso = new Date().toISOString();
@@ -1257,9 +1408,10 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...t,
               status: 'pending' as TaskStatus,
               order: maxOrder + 1,
+              manualOrderPinned: false,
               sdt,
               edt,
-              pushedToActiveAt: nowIso,
+              startedAt: nowIso,
               lastUpdated: nowIso
             }
           : t
@@ -1278,26 +1430,50 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const activeGoal = currentTask?.goalId ? goals.find(g => g.id === currentTask.goalId) : undefined;
     const activeIsShadow = Boolean(currentTask?.isShadow || activeGoal?.isShadow);
 
-    setTasks(prev =>
-      prev.map(t => {
-        if (t.isPastSnapshot) return t;
+    setTasks(prev => {
+      let promotedEntry: Task | null = null;
+      const restTasks: Task[] = [];
+
+      for (const t of prev) {
+        if (t.isPastSnapshot) {
+          restTasks.push(t);
+          continue;
+        }
         if (t.id === taskId) {
-          return {
+          promotedEntry = {
             ...t,
             status: 'in_progress' as TaskStatus,
             pushedToActiveAt: t.pushedToActiveAt || nowIso,
             lastUpdated: nowIso
           };
+          continue;
+        }
+        // Empty time fallback always returns to pending when a real task is focused
+        if (t.isEmptyTimeTask && !target.isEmptyTimeTask && t.status === 'in_progress') {
+          restTasks.push({
+            ...closeActiveLeg(t, new Date()),
+            status: 'pending' as TaskStatus,
+            order: 999999,
+            lastUpdated: nowIso
+          });
+          continue;
         }
         // If the currently displayed focus task was still 'pending' and either task is Shadow,
         // lock it into 'in_progress' so multiple Shadow tasks (or Shadow + Regular) run simultaneously.
-        if (activeId && t.id === activeId && (targetIsShadow || activeIsShadow)) {
-          return {
+        if (
+          activeId &&
+          t.id === activeId &&
+          !t.isEmptyTimeTask &&
+          !target.isEmptyTimeTask &&
+          (targetIsShadow || activeIsShadow)
+        ) {
+          restTasks.push({
             ...t,
             status: 'in_progress' as TaskStatus,
             pushedToActiveAt: t.pushedToActiveAt || nowIso,
             lastUpdated: nowIso
-          };
+          });
+          continue;
         }
         // Allow simultaneous focus when one is Shadow and the other is Regular.
         // Only demote an existing in_progress task if it's the same track (both Regular).
@@ -1305,32 +1481,40 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const tGoal = t.goalId ? goals.find(g => g.id === t.goalId) : undefined;
           const tIsShadow = Boolean(t.isShadow || tGoal?.isShadow);
           if (!targetIsShadow && !tIsShadow) {
-            const stopped = stopAndAccumulateTaskTimer(t, nowIso);
-            return {
-              ...stopped,
+            restTasks.push({
+              ...closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), new Date()),
               status: 'pending' as TaskStatus,
               lastUpdated: nowIso
-            };
+            });
+            continue;
           }
         }
-        return t;
-      })
-    );
+        restTasks.push(t);
+      }
+
+      return promotedEntry ? [promotedEntry, ...restTasks] : restTasks;
+    });
   };
 
   const returnTaskToQueue = (taskId: string) => {
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
     setTasks(prev => {
       const maxOrder = prev
-        .filter(t => !t.isPastSnapshot && (t.status === 'pending' || t.status === 'in_progress'))
+        .filter(
+          t =>
+            !t.isPastSnapshot &&
+            !t.isEmptyTimeTask &&
+            (t.status === 'pending' || t.status === 'in_progress')
+        )
         .reduce((m, t) => Math.max(m, t.order || 0), 0);
       return prev.map(t => {
         if (t.id !== taskId || t.isPastSnapshot) return t;
-        const stopped = stopAndAccumulateTaskTimer(t, nowIso);
+        const closed = closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), now);
         return {
-          ...stopped,
+          ...closed,
           status: 'pending' as TaskStatus,
-          order: maxOrder + 1,
+          order: t.isEmptyTimeTask ? 999999 : maxOrder + 1,
           lastUpdated: nowIso
         };
       });
@@ -1338,18 +1522,84 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const returnTaskToInventory = (taskId: string) => {
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
     setTasks(prev =>
       prev.map(t => {
-        if (t.id !== taskId || t.isPastSnapshot) return t;
-        const stopped = stopAndAccumulateTaskTimer(t, nowIso);
+        if (t.id !== taskId || t.isPastSnapshot || t.isEmptyTimeTask) return t;
+        const closed = closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), now);
         return {
-          ...stopped,
+          ...closed,
           status: 'inventory' as TaskStatus,
+          manualOrderPinned: false,
           lastUpdated: nowIso
         };
       })
     );
+  };
+
+  const startTaskLeg = (taskId: string) => {
+    const nowIso = new Date().toISOString();
+    setTasks(prev =>
+      prev.map(t =>
+        t.id === taskId && !t.isPastSnapshot && !t.activeLegStartedAt
+          ? {
+              ...t,
+              activeLegStartedAt: nowIso,
+              startedAt: t.startedAt || nowIso,
+              lastUpdated: nowIso
+            }
+          : t
+      )
+    );
+  };
+
+  const pauseTaskLeg = (taskId: string) => {
+    const now = new Date();
+    setTasks(prev =>
+      prev.map(t => (t.id === taskId && !t.isPastSnapshot ? closeActiveLeg(t, now) : t))
+    );
+  };
+
+  const buildInventoryTasksForGoal = (goal: Goal, existingTasks: Task[]): Task[] => {
+    if (!goal.targetHours || goal.targetHours <= 0 || !goal.targetTasks || goal.targetTasks <= 0) {
+      return [];
+    }
+    const linked = existingTasks.filter(t => !t.isPastSnapshot && t.goalId === goal.id);
+    const alreadyInventoryCount = linked.filter(t => t.status === 'inventory').length;
+    const consumedCount = Math.max(
+      goal.completedTasksCount || 0,
+      linked.filter(t => t.status !== 'inventory').length
+    );
+    const totalTarget = Math.floor(goal.targetTasks);
+    const remainingCount = Math.max(0, totalTarget - consumedCount - alreadyInventoryCount);
+    if (remainingCount <= 0) return [];
+
+    const remainingHours = Math.max(0.25, goal.targetHours - (goal.loggedHours || 0));
+    const durations = splitEffortIntoTaskDurations(remainingHours, remainingCount);
+    const shortGoalName = goal.name.split('—')[0].trim();
+    const baseTs = Date.now();
+    const baseOrder = existingTasks.filter(t => !t.isEmptyTimeTask).length;
+    const startIdx = consumedCount + alreadyInventoryCount;
+    const nowIso = new Date().toISOString();
+
+    return durations.map((dur, idx) => ({
+      id: `task-inv-${baseTs}-${idx + 1}`,
+      itemType: goal.type === 'routine' ? 'routine' : 'regular',
+      title: `${shortGoalName} — Task ${startIdx + idx + 1}/${totalTarget}`,
+      description: `Auto-generated task ${startIdx + idx + 1} of ${totalTarget} (${dur}m) for goal "${goal.name}".`,
+      goalId: goal.id,
+      estimatedDuration: dur,
+      taskQuantity: 1,
+      repeat: 'none',
+      reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
+      pushToCalendar: false,
+      dayTypeTag: 'both',
+      status: 'inventory' as TaskStatus,
+      loggedTimeMinutes: 0,
+      order: baseOrder + idx + 1,
+      lastUpdated: nowIso
+    }));
   };
 
   // Goal Actions
@@ -1380,61 +1630,62 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       goalData.targetTasks &&
       goalData.targetTasks > 0
     ) {
-      const durations = splitEffortIntoTaskDurations(goalData.targetHours, goalData.targetTasks);
-      const shortGoalName = newGoal.name.split('—')[0].trim();
-      const baseTs = Date.now();
-      setTasks(prev => {
-        const baseOrder = prev.length;
-        const generatedTasks: Task[] = durations.map((dur, idx) => ({
-          id: `task-inv-${baseTs}-${idx + 1}`,
-          itemType: newGoal.type === 'routine' ? 'routine' : 'regular',
-          title: `${shortGoalName} — Task ${idx + 1}/${durations.length}`,
-          description: `Auto-generated task ${idx + 1} of ${durations.length} (${dur}m) for goal "${newGoal.name}".`,
-          goalId: id,
-          estimatedDuration: dur,
-          taskQuantity: 1,
-          repeat: 'none',
-          reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
-          pushToCalendar: false,
-          dayTypeTag: 'both',
-          status: 'inventory',
-          loggedTimeMinutes: 0,
-          order: baseOrder + idx + 1,
-          lastUpdated: new Date().toISOString()
-        }));
-        return [...prev, ...generatedTasks];
-      });
+      setTasks(prev => [...prev, ...buildInventoryTasksForGoal(newGoal, prev)]);
     }
 
     return newGoal;
   };
 
+  const generateInventoryTasksForGoal = (goalId: string, goalOverride?: Goal): number => {
+    const targetGoal = goalOverride || goals.find(g => g.id === goalId);
+    if (!targetGoal) return 0;
+    const preview = buildInventoryTasksForGoal(targetGoal, tasks);
+    if (preview.length === 0) return 0;
+    setTasks(prev => [...prev, ...buildInventoryTasksForGoal(targetGoal, prev)]);
+    return preview.length;
+  };
+
+  const computeGoalWithPct = (goal: Goal): Goal => {
+    const next = { ...goal };
+    if (next.metricType === 'unit_ratio' && next.targetUnits) {
+      next.completionPercentage = Math.min(
+        100,
+        Math.round(((next.currentUnits || 0) / next.targetUnits) * 100)
+      );
+    } else if (next.metricType === 'dual_effort_tasks') {
+      const tP = next.targetTasks ? ((next.completedTasksCount || 0) / next.targetTasks) * 50 : 0;
+      const hP = next.targetHours ? ((next.loggedHours || 0) / next.targetHours) * 50 : 0;
+      next.completionPercentage = Math.min(100, Math.round(tP + hP));
+    } else if (next.metricType === 'cadence_percentage' && next.cadencePerWeek) {
+      next.completionPercentage = Math.min(
+        100,
+        Math.round(((next.currentWeeklyCount || 0) / next.cadencePerWeek) * 100)
+      );
+    }
+    return next;
+  };
+
   const updateGoal = (id: string, updates: Partial<Goal>) => {
+    const prevGoal = goals.find(g => g.id === id);
+    const updatedTarget = prevGoal ? computeGoalWithPct({ ...prevGoal, ...updates }) : null;
+
     setGoals(prev =>
-      prev.map(g => {
-        if (g.id !== id) return g;
-        const updated = { ...g, ...updates };
-
-        // Recalculate %
-        if (updated.metricType === 'unit_ratio' && updated.targetUnits) {
-          updated.completionPercentage = Math.min(
-            100,
-            Math.round(((updated.currentUnits || 0) / updated.targetUnits) * 100)
-          );
-        } else if (updated.metricType === 'dual_effort_tasks') {
-          const tP = updated.targetTasks ? ((updated.completedTasksCount || 0) / updated.targetTasks) * 50 : 0;
-          const hP = updated.targetHours ? ((updated.loggedHours || 0) / updated.targetHours) * 50 : 0;
-          updated.completionPercentage = Math.min(100, Math.round(tP + hP));
-        } else if (updated.metricType === 'cadence_percentage' && updated.cadencePerWeek) {
-          updated.completionPercentage = Math.min(
-            100,
-            Math.round(((updated.currentWeeklyCount || 0) / updated.cadencePerWeek) * 100)
-          );
-        }
-
-        return updated;
-      })
+      prev.map(g => (g.id === id ? computeGoalWithPct({ ...g, ...updates }) : g))
     );
+
+    // If switched to Dual Effort & Tasks (or quotas added cleanly with 0 inventory tasks yet), auto-populate backlog
+    if (
+      prevGoal &&
+      updatedTarget &&
+      updatedTarget.metricType === 'dual_effort_tasks' &&
+      (prevGoal.metricType !== 'dual_effort_tasks' || !prevGoal.targetTasks)
+    ) {
+      setTasks(prev => {
+        const hasInv = prev.some(t => !t.isPastSnapshot && t.status === 'inventory' && t.goalId === id);
+        if (hasInv) return prev;
+        return [...prev, ...buildInventoryTasksForGoal(updatedTarget, prev)];
+      });
+    }
   };
 
   // Safe Deletion: Prevents orphaned task records (FR Data Integrity rule)
@@ -1831,7 +2082,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       setGoals(parsed.goals);
-      setTasks(parsed.tasks);
+      setTasks(ensureEmptyTimeTask(parsed.tasks));
       setRoutines(parsed.routines);
       setDayEvents(parsed.dayEvents);
       setDayClassifications(parsed.dayClassifications);
@@ -1852,7 +2103,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const resetToSampleData = () => {
     localStorage.clear();
     setGoals(INITIAL_GOALS);
-    setTasks(INITIAL_TASKS);
+    setTasks(ensureEmptyTimeTask(INITIAL_TASKS));
     setRoutines(INITIAL_ROUTINES);
     setDayEvents(INITIAL_DAY_EVENTS);
     setDayClassifications(INITIAL_DAY_CLASSIFICATIONS);
@@ -1869,6 +2120,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const liveTasks = tasks.filter(t => !t.isPastSnapshot);
   const completedTasks: Task[] = liveTasks
     .filter(t => {
+      if (t.isEmptyTimeTask) return false;
       if (isTaskRepeating(t)) {
         return Boolean(t.completedDates?.includes(todayStr));
       }
@@ -1889,39 +2141,41 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const liveRoutines = routines.filter(r => !r.isPastSnapshot);
   const completedRoutinesToday = liveRoutines.filter(r => Boolean(r.completedDates?.includes(todayStr)));
   const inventoryTasks = liveTasks
-    .filter(t => t.status === 'inventory')
+    .filter(t => t.status === 'inventory' && !t.isEmptyTimeTask)
     .sort((a, b) => a.order - b.order);
 
   // Completed or skipped task immediately preceding current task
   const previousTask =
     liveTasks
-      .filter(t => (t.status === 'completed' || t.status === 'skipped') && t.order < 0)
+      .filter(t => !t.isEmptyTimeTask && (t.status === 'completed' || t.status === 'skipped') && t.order < 0)
       .sort((a, b) => b.order - a.order)[0] ||
     completedTasks.slice(-1)[0] ||
     null;
 
-  // Current active focus task: first in_progress task, or first pending task (excluding repeating tasks already done/skipped today)
+  // Active date & classification
+  const currentDate = todayStr;
+  const currentDayType = resolveDayType(currentDate, dayClassifications);
+
+  // Current active focus task: real active/pending tasks chronologically first, falling back to Empty Time task
   const activeFocusCandidates = liveTasks.filter(
-    t =>
-      t.status === 'in_progress' &&
-      !isTaskCompletedOnDate(t, todayStr) &&
-      !isTaskSkippedOnDate(t, todayStr)
+    t => t.status === 'in_progress' && isTaskEligibleForDate(t, todayStr, currentDayType)
   );
   const pendingCandidates = liveTasks
     .filter(
-      t =>
-        t.status === 'pending' &&
-        !isTaskCompletedOnDate(t, todayStr) &&
-        !isTaskSkippedOnDate(t, todayStr)
+      t => t.status === 'pending' && isTaskEligibleForDate(t, todayStr, currentDayType)
     )
-    .sort((a, b) => a.order - b.order);
+    .sort(compareQueueTasks);
 
-  const currentTask =
-    activeFocusCandidates[0] ||
-    pendingCandidates[0] ||
-    null;
+  const realActive = activeFocusCandidates.filter(t => !t.isEmptyTimeTask);
+  const activeEmpty = activeFocusCandidates.find(t => t.isEmptyTimeTask) || null;
+  const realPending = pendingCandidates.filter(t => !t.isEmptyTimeTask);
+  const emptyFallback = pendingCandidates.find(t => t.isEmptyTimeTask) || null;
 
-  const concurrentFocusTasks = activeFocusCandidates.filter(t => t.id !== currentTask?.id);
+  const currentTask = realActive[0] || activeEmpty || realPending[0] || emptyFallback;
+
+  const concurrentFocusTasks = activeFocusCandidates.filter(
+    t => t.id !== currentTask?.id
+  );
 
   // Up Next task: first pending task after current task
   const remainingPending = pendingCandidates.filter(t => t.id !== currentTask?.id);
@@ -1930,13 +2184,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Next in Queue: pipeline of upcoming tasks after Up Next
   const nextInQueue = remainingPending.slice(1);
 
-  // Active date & classification
-  const currentDate = '2026-11-27'; // Fixed anchor for demo matching BRD date
-  const currentDayType = dayClassifications[currentDate] || 'workday';
-
   // Automatic Gap Audit Logging (startTime is strictly captured when Play is pressed)
   useEffect(() => {
-    if (currentTask) {
+    if (currentTask && !currentTask.isEmptyTimeTask) {
       if (openGapStartTime) {
         const startMs = new Date(openGapStartTime).getTime();
         const endIso = new Date().toISOString();
@@ -1956,8 +2206,16 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         setOpenGapStartTime(null);
       }
-    } else if (!openGapStartTime) {
-      setOpenGapStartTime(new Date().toISOString());
+    } else {
+      if (currentTask && !currentTask.startedAt) {
+        const nowIso = new Date().toISOString();
+        setTasks(prev =>
+          prev.map(t => (t.id === currentTask.id ? { ...t, startedAt: nowIso } : t))
+        );
+      }
+      if (!openGapStartTime) {
+        setOpenGapStartTime(new Date().toISOString());
+      }
     }
   }, [currentTask, openGapStartTime]);
 
@@ -1973,7 +2231,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         let changed = false;
         const nowIso = now.toISOString();
         const next = prev.map(t => {
-          if (t.isPastSnapshot) return t;
+          if (t.isPastSnapshot || t.isEmptyTimeTask) return t;
           if (t.status !== 'pending' && t.status !== 'inventory') return t;
           if (isTaskCompletedOnDate(t, todayDate) || isTaskSkippedOnDate(t, todayDate)) return t;
 
@@ -1993,7 +2251,6 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return {
             ...t,
             status: 'in_progress' as TaskStatus,
-            pushedToActiveAt: t.pushedToActiveAt || nowIso,
             startedAt: t.startedAt || nowIso,
             lastUpdated: nowIso
           };
@@ -2032,6 +2289,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTask,
         updateTask,
         deleteTask,
+        deleteTasks,
         completeTask,
         skipTask,
         reorderTasks,
@@ -2045,8 +2303,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         startTaskTimer,
         pauseTaskTimer,
         resetTaskTimer,
+        startTaskLeg,
+        pauseTaskLeg,
         addGoal,
         updateGoal,
+        generateInventoryTasksForGoal,
         deleteGoal,
         addRoutine,
         updateRoutine,

@@ -18,6 +18,7 @@ import {
   isRoutineScheduledOnDate,
   isRoutineCompletedOnDate
 } from '../../utils/dateUtils';
+import { getDateAllocatedMinutes, formatMinutesDuration } from '../../utils/budgetUtils';
 import { EditTaskModal } from '../modals/EditTaskModal';
 import { EditRoutineModal } from '../modals/EditRoutineModal';
 import { EditEventModal } from '../modals/EditEventModal';
@@ -68,11 +69,11 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
     simulateExternalEventCreate
   } = usePlanner();
 
-  // Dynamic Month & Year Navigation State (Defaults to Nov 2026 per BRD)
-  const [selectedYear, setSelectedYear] = useState<number>(2026);
-  const [selectedMonth, setSelectedMonth] = useState<number>(10); // 0 = Jan, 10 = Nov
+  // Dynamic Month & Year Navigation State (Defaults to current month & year)
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth());
 
-  // Active Week Offset for Week Strip View (0 = week containing Nov 27, 2026)
+  // Active Week Offset for Week Strip View (0 = current week)
   const [weekOffset, setWeekOffset] = useState<number>(0);
 
   // Calendar View Horizon Mode: 'month_grid' | 'week_strip' | 'wireframe_5day'
@@ -232,9 +233,11 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
     return days;
   }, [selectedYear, selectedMonth]);
 
-  // Generate Week Strip Days based on weekOffset from base date (2026-11-23 Monday)
+  // Generate Week Strip Days based on weekOffset from Monday of the current week
   const weekStripDays = useMemo(() => {
-    const baseMonday = new Date(2026, 10, 23); // Mon Nov 23, 2026
+    const now = new Date();
+    const diffToMonday = (now.getDay() + 6) % 7;
+    const baseMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday);
     baseMonday.setDate(baseMonday.getDate() + weekOffset * 7);
 
     const days = [];
@@ -428,6 +431,20 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
             ))}
           </select>
 
+          <button
+            type="button"
+            onClick={() => {
+              const now = new Date();
+              setSelectedYear(now.getFullYear());
+              setSelectedMonth(now.getMonth());
+              setWeekOffset(0);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 font-bold hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors"
+            title="Jump to current month & week"
+          >
+            Today
+          </button>
+
           <span className="font-mono text-slate-400 text-xs pl-1">
             {monthNames[selectedMonth]} {selectedYear}
           </span>
@@ -513,13 +530,18 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
               const badgeLetter = dayType === 'workday' ? 'W' : dayType === 'partial' ? 'P' : 'H';
 
               const isSunday = cell.dayOfWeek === 0;
+              const isToday = cell.dateStr === todayStr;
+              const allocatedMins = getDateAllocatedMinutes(cell.dateStr, dayType, tasks, routines, dayEvents);
+              const allocPct = Math.round((allocatedMins / 1440) * 1000) / 10;
 
               return (
                 <div
                   key={cell.dateStr + '-' + idx}
                   onClick={() => setActiveDayDate(cell.dateStr)}
                   className={`p-2 min-h-[95px] flex flex-col justify-between cursor-pointer transition-all hover:bg-blue-50/50 dark:hover:bg-slate-800/60 group ${
-                    !cell.isCurrentMonth
+                    isToday
+                      ? 'bg-teal-50/90 dark:bg-teal-950/50 ring-2 ring-inset ring-teal-500 dark:ring-teal-400'
+                      : !cell.isCurrentMonth
                       ? 'bg-slate-50/50 dark:bg-slate-950/40 text-slate-400 dark:text-slate-600'
                       : dayType === 'holiday'
                       ? 'bg-rose-50/20 dark:bg-rose-950/10'
@@ -527,17 +549,26 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span
-                      className={`text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center ${
-                        isSunday
-                          ? 'text-rose-600 font-extrabold'
-                          : cell.isCurrentMonth
-                          ? 'text-slate-800 dark:text-slate-200'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {cell.dayNum}
-                    </span>
+                    <div className="flex items-center space-x-1">
+                      <span
+                        className={`text-xs font-bold rounded-full min-w-[1.25rem] h-5 px-1 flex items-center justify-center ${
+                          isToday
+                            ? 'bg-teal-600 text-white font-extrabold shadow-sm'
+                            : isSunday
+                            ? 'text-rose-600 font-extrabold'
+                            : cell.isCurrentMonth
+                            ? 'text-slate-800 dark:text-slate-200'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {isToday && (
+                        <span className="text-[9px] font-mono font-extrabold uppercase px-1 py-0.2 rounded bg-teal-600 text-white">
+                          Today
+                        </span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
@@ -549,40 +580,54 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Scheduled Items Summary Badges */}
-                  <div className="my-1 space-y-1">
-                    {dateEvents.slice(0, 1).map(e => (
-                      <div
-                        key={e.id}
-                        className="truncate text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                      >
-                        📅 {formatTimeDisplay(e.time)} {e.title}
-                      </div>
-                    ))}
+                  {/* Count & 24h Allocation Summary (Click cell for full detail) */}
+                  <div className="my-1.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span className={`px-1.5 py-0.5 rounded border ${
+                        dateTasks.length > 0
+                          ? 'bg-blue-50 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                          : 'bg-slate-50 text-slate-400 dark:bg-slate-800/50 dark:text-slate-500 border-slate-200 dark:border-slate-800'
+                      }`}>
+                        {dateTasks.length} {dateTasks.length === 1 ? 'task' : 'tasks'}
+                      </span>
+                      {(dateEvents.length > 0 || dateRoutines.length > 0) && (
+                        <span className="text-[9px] text-slate-500 dark:text-slate-400 font-mono">
+                          +{dateEvents.length + dateRoutines.length} E/R
+                        </span>
+                      )}
+                    </div>
 
-                    {dateTasks.slice(0, 2).map(t => (
-                      <div
-                        key={t.id}
-                        className={`truncate text-[10px] font-medium px-1.5 py-0.5 rounded border ${
-                          isTaskCompletedOnDate(t, cell.dateStr)
-                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 line-through'
-                            : 'bg-blue-50 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300 border-blue-200 dark:border-blue-800'
-                        }`}
-                      >
-                        {t.reminder?.enabled ? '⏰' : '✓'} {t.title}
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between text-[9px] font-mono">
+                        <span className="text-slate-500 dark:text-slate-400">24h Alloc</span>
+                        <span className={`font-bold ${
+                          allocPct > 100
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : allocPct >= 60
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}>
+                          {allocPct.toFixed(1)}%
+                        </span>
                       </div>
-                    ))}
-
-                    {totalItems > 3 && (
-                      <div className="text-[9px] text-slate-500 dark:text-slate-400 font-bold px-1">
-                        +{totalItems - 3} more items
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            allocPct > 100
+                              ? 'bg-rose-500'
+                              : allocPct >= 60
+                              ? 'bg-emerald-500'
+                              : 'bg-blue-500'
+                          }`}
+                          style={{ width: `${Math.min(100, allocPct)}%` }}
+                        />
                       </div>
-                    )}
+                    </div>
                   </div>
 
                   {/* Hover prompt to open day agenda */}
                   <div className="text-[9px] text-blue-600 dark:text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity font-bold">
-                    Click to view all &rarr;
+                    {totalItems > 0 ? 'Click for details →' : 'Click to view/add →'}
                   </div>
                 </div>
               );
@@ -619,16 +664,23 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
               {weekStripDays.map(d => {
                 const dayType = getDayType(d.dateStr);
                 const badgeLetter = dayType === 'workday' ? '[W]' : dayType === 'partial' ? '[P]' : '[H]';
+                const isToday = d.dateStr === todayStr;
 
                 return (
                   <div
                     key={d.dateStr}
                     onClick={() => setActiveDayDate(d.dateStr)}
-                    className="p-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors"
+                    className={`p-3 cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors ${
+                      isToday ? 'bg-teal-50/90 dark:bg-teal-950/50 ring-2 ring-inset ring-teal-500' : ''
+                    }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">
-                        {d.dayName}
+                      <span
+                        className={`font-bold text-sm ${
+                          isToday ? 'text-teal-700 dark:text-teal-300' : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {d.dayName} {isToday && <span className="text-[9px] uppercase px-1 py-0.5 rounded bg-teal-600 text-white ml-1">Today</span>}
                       </span>
                       <button
                         type="button"
@@ -651,86 +703,77 @@ export const VisualCalendarView: React.FC<VisualCalendarViewProps> = ({
             </div>
 
             {/* Week Columns Content */}
-            <div className="grid grid-cols-1 sm:grid-cols-7 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 min-h-[420px] bg-slate-50/20 dark:bg-slate-900">
+            <div className="grid grid-cols-1 sm:grid-cols-7 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 min-h-[220px] bg-slate-50/20 dark:bg-slate-900">
               {weekStripDays.map(d => {
                 const dateTasks = getTasksForDate(d.dateStr);
                 const dateEvents = getDayEventsForDate(d.dateStr);
                 const dateRoutines = getRoutinesForDate(d.dateStr);
                 const dayType = getDayType(d.dateStr);
-
-                const schedule = [
-                  ...dateEvents.map(evt => ({
-                    id: 'evt-' + evt.id,
-                    kind: 'event' as const,
-                    title: evt.title,
-                    timeStr: evt.time,
-                    timeMinutes: parseTimeToMinutes(evt.time),
-                    duration: evt.duration,
-                    repeat: evt.repeat
-                  })),
-                  ...dateRoutines.map(routine => ({
-                    id: 'rout-' + routine.id,
-                    kind: 'routine' as const,
-                    title: routine.name,
-                    timeStr: routine.time || '07:00',
-                    timeMinutes: parseTimeToMinutes(routine.time || '07:00'),
-                    duration: routine.defaultDuration,
-                    goalBadge: getGoalBadge(routine.goalId),
-                    repeat: routine.frequency
-                  })),
-                  ...dateTasks.map(task => {
-                    const rawTime = task.sdt ? (task.sdt.split(' ')[1] || task.sdt.split('T')[1] || '10:00') : '10:00';
-                    return {
-                      id: 'task-' + task.id,
-                      kind: 'task' as const,
-                      title: task.title,
-                      timeStr: rawTime,
-                      timeMinutes: parseTimeToMinutes(task.sdt || rawTime),
-                      duration: task.estimatedDuration,
-                      goalBadge: getGoalBadge(task.goalId),
-                      pushToCalendar: task.pushToCalendar,
-                      reminderEnabled: task.reminder?.enabled,
-                      isCompleted: isTaskCompletedOnDate(task, d.dateStr)
-                    };
-                  })
-                ].sort((a, b) => a.timeMinutes - b.timeMinutes);
+                const allocatedMins = getDateAllocatedMinutes(d.dateStr, dayType, tasks, routines, dayEvents);
+                const allocPct = Math.round((allocatedMins / 1440) * 1000) / 10;
 
                 return (
                   <div
                     key={'week-col-' + d.dateStr}
                     onClick={() => setActiveDayDate(d.dateStr)}
-                    className="p-2 space-y-2 cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors"
+                    className="p-3 space-y-2.5 cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-800/60 transition-colors flex flex-col justify-between"
                   >
-                    {dayType === 'holiday' && (
-                      <div className="p-1.5 bg-rose-50 dark:bg-rose-950/40 rounded border border-rose-200 dark:border-rose-900 text-center font-bold text-rose-700 dark:text-rose-300 font-sans text-[11px]">
-                        Holiday
-                      </div>
-                    )}
-
-                    {schedule.map(item => (
-                      <div
-                        key={item.id}
-                        className={`p-2 rounded border text-[11px] shadow-sm ${
-                          item.kind === 'event'
-                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                            : item.kind === 'routine'
-                            ? 'bg-purple-50 dark:bg-purple-950/30 border-purple-300 dark:border-purple-800 text-purple-900 dark:text-purple-200'
-                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
-                        }`}
-                      >
-                        <div className="font-bold flex items-center justify-between text-[10px]">
-                          <span>{formatTimeDisplay(item.timeStr)}</span>
-                          <span className="uppercase text-[9px] opacity-75">{item.kind}</span>
+                    <div className="space-y-2">
+                      {dayType === 'holiday' && (
+                        <div className="p-1.5 bg-rose-50 dark:bg-rose-950/40 rounded border border-rose-200 dark:border-rose-900 text-center font-bold text-rose-700 dark:text-rose-300 font-sans text-[11px]">
+                          Holiday
                         </div>
-                        <div className="font-sans font-bold truncate mt-0.5">{item.title}</div>
-                      </div>
-                    ))}
+                      )}
 
-                    {schedule.length === 0 && dayType !== 'holiday' && (
-                      <div className="py-8 text-center text-slate-300 dark:text-slate-700 font-sans text-xs">
-                        Free Day
+                      <div className="p-2 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-center">
+                        <div className="text-lg font-extrabold text-blue-800 dark:text-blue-300">
+                          {dateTasks.length}
+                        </div>
+                        <div className="text-[10px] font-sans font-semibold text-blue-700 dark:text-blue-400">
+                          {dateTasks.length === 1 ? 'Task Scheduled' : 'Tasks Scheduled'}
+                        </div>
                       </div>
-                    )}
+
+                      {(dateEvents.length > 0 || dateRoutines.length > 0) && (
+                        <div className="flex items-center justify-center gap-2 text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                          {dateEvents.length > 0 && <span>📅 {dateEvents.length}</span>}
+                          {dateRoutines.length > 0 && <span>🔁 {dateRoutines.length}</span>}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center justify-between text-[10px] font-mono">
+                        <span className="text-slate-500">24h Alloc</span>
+                        <span className={`font-bold ${
+                          allocPct > 100
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : allocPct >= 60
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}>
+                          {allocPct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 text-right font-mono">
+                        {formatMinutesDuration(allocatedMins)} / 24h
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            allocPct > 100
+                              ? 'bg-rose-500'
+                              : allocPct >= 60
+                              ? 'bg-emerald-500'
+                              : 'bg-blue-500'
+                          }`}
+                          style={{ width: `${Math.min(100, allocPct)}%` }}
+                        />
+                      </div>
+                      <div className="text-[9px] text-center text-blue-600 dark:text-blue-400 font-bold pt-1">
+                        Click for details &rarr;
+                      </div>
+                    </div>
                   </div>
                 );
               })}

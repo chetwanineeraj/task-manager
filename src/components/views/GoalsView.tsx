@@ -228,7 +228,6 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
                                       </span>
                                     </div>
                                     <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] font-mono text-slate-500">
-                                      <span>Pushed: {formatStamp(t.pushedToActiveAt)}</span>
                                       <span>Started: {formatStamp(t.startedAt)}</span>
                                       <span>Dur: {t.estimatedDuration}m</span>
                                     </div>
@@ -264,7 +263,7 @@ export const GoalsView: React.FC<GoalsViewProps> = ({ onOpenAddGoal, onOpenGoalD
                                       </span>
                                     </div>
                                     <div className="mt-1 flex flex-wrap gap-x-3 text-[10px] font-mono text-slate-500">
-                                      <span>Start: {formatStamp(t.startedAt || t.pushedToActiveAt)}</span>
+                                      <span>Start: {formatStamp(t.startedAt)}</span>
                                       <span>Completed: {formatStamp(t.completedAt)}</span>
                                     </div>
                                   </div>

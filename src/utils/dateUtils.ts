@@ -329,6 +329,7 @@ export function isTaskScheduledOnDate(
   dateStr: string,
   dayTypeOrMap?: DayType | Record<string, DayType>
 ): boolean {
+  if (task.isEmptyTimeTask) return false;
   if (task.status === 'inventory' || task.status === 'archived') return false;
   if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
 
@@ -339,6 +340,21 @@ export function isTaskScheduledOnDate(
     const startAnchor = taskDate || task.effectiveFrom;
     if (startAnchor && dateStr < startAnchor) return false;
     return matchesRecurrencePattern(startAnchor, task.repeat, dateStr, dayTypeOrMap);
+  }
+
+  if (task.itemType === 'reminder') {
+    if (task.reminder?.enabled) {
+      return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
+    }
+    return !taskDate || taskDate === dateStr;
+  }
+
+  // If the task repeats solely via its reminder (no task-level repeat) and sdt was auto-anchored
+  // to effectiveFrom/reminder.date, follow the reminder's recurrence instead of pinning that anchor date.
+  const hasRepeatingReminder = Boolean(task.reminder?.enabled && task.reminder.frequency !== 'once');
+  const anchorDate = task.effectiveFrom || task.reminder?.date;
+  if (hasRepeatingReminder && (!anchorDate || taskDate === anchorDate)) {
+    return isReminderForDate(task.reminder, dateStr, dayTypeOrMap);
   }
 
   if (taskDate === dateStr) return true;
@@ -363,8 +379,19 @@ export function getTaskDurationOnDate(
     return 0;
   }
 
-  if (isReminderForDate(task.reminder, dateStr, dayTypeOrMap) && task.reminder?.durationMinutes > 0) {
-    return task.reminder.durationMinutes;
+  if (isReminderForDate(task.reminder, dateStr, dayTypeOrMap)) {
+    if (task.reminder?.durationMinutes && task.reminder.durationMinutes > 0) {
+      return task.reminder.durationMinutes;
+    }
+    const anchorDate = task.effectiveFrom || task.reminder?.date;
+    if (
+      task.estimatedDuration > 0 &&
+      (!task.repeat || task.repeat === 'none') &&
+      task.reminder?.frequency !== 'once' &&
+      (!taskDate || !anchorDate || taskDate === anchorDate)
+    ) {
+      return task.estimatedDuration;
+    }
   }
   return 0;
 }
@@ -470,4 +497,51 @@ export function toTimeInputValue(value?: string): string {
   const hh = String(Math.floor(totalMins / 60) % 24).padStart(2, '0');
   const mm = String(totalMins % 60).padStart(2, '0');
   return `${hh}:${mm}`;
+}
+
+/**
+ * Returns a task's scheduled time-of-day in minutes (0..1439) for chronological queue sorting,
+ * falling back to its enabled reminder time, or 9999 if unscheduled.
+ */
+export function getTaskScheduleMinutes(task: Pick<Task, 'sdt' | 'reminder'>): number {
+  const sdtTime = extractTimePart(task.sdt);
+  if (sdtTime) {
+    const mins = parseTimeToMinutes(sdtTime);
+    if (mins < 9999) return mins;
+  }
+  if (task.reminder?.enabled && task.reminder.time) {
+    const remMins = parseTimeToMinutes(task.reminder.time);
+    if (remMins < 9999) return remMins;
+  }
+  return 9999;
+}
+
+/**
+ * Sorts queued tasks chronologically by scheduled time by default, while keeping the
+ * persistent Empty Time fallback task last and preserving manual Up/Down order when pinned.
+ */
+export function compareQueueTasks(a: Task, b: Task): number {
+  if (a.isEmptyTimeTask && !b.isEmptyTimeTask) return 1;
+  if (!a.isEmptyTimeTask && b.isEmptyTimeTask) return -1;
+  if (a.manualOrderPinned && b.manualOrderPinned) {
+    return a.order - b.order;
+  }
+  const timeDiff = getTaskScheduleMinutes(a) - getTaskScheduleMinutes(b);
+  if (timeDiff !== 0) return timeDiff;
+  return a.order - b.order;
+}
+
+/**
+ * Sums all completed Play/Pause legs plus any currently active leg up to `referenceMs`.
+ */
+export function getTaskLegsTotalMinutes(
+  task: Pick<Task, 'timeLegs' | 'activeLegStartedAt'>,
+  referenceMs: number = Date.now()
+): number {
+  const completedSum = (task.timeLegs || []).reduce((sum, leg) => sum + (leg.minutes || 0), 0);
+  if (!task.activeLegStartedAt) return completedSum;
+  const startMs = new Date(task.activeLegStartedAt).getTime();
+  if (Number.isNaN(startMs)) return completedSum;
+  const openMins = Math.max(0, Math.round((referenceMs - startMs) / 60000));
+  return completedSum + openMins;
 }
