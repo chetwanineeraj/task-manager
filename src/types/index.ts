@@ -60,6 +60,12 @@ export interface TaskCompletionLog {
   startedAt?: string;
 }
 
+export interface TaskTimerSession {
+  startedAt: string; // ISO
+  stoppedAt: string; // ISO
+  seconds: number;
+}
+
 export interface Task extends EffectiveRange {
   id: string;
   itemType: TaskItemType;
@@ -82,6 +88,9 @@ export interface Task extends EffectiveRange {
   order: number;
   pushedToActiveAt?: string;
   startedAt?: string;
+  timerStartedAt?: string; // ISO when Play is currently running
+  accumulatedActiveSeconds?: number; // Total paused/stopped seconds
+  timerSessions?: TaskTimerSession[];
   completedAt?: string;
   skippedAt?: string;
   completedDates?: string[];

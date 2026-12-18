@@ -16,11 +16,31 @@ export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, on
 
   useEffect(() => {
     if (task) {
-      setActualMinutes(task.estimatedDuration || task.reminder?.durationMinutes || 0);
+      const runningSec = task.timerStartedAt
+        ? Math.max(0, Math.floor((Date.now() - new Date(task.timerStartedAt).getTime()) / 1000))
+        : 0;
+      const totalTrackedSec = (task.accumulatedActiveSeconds || 0) + runningSec;
+      if (totalTrackedSec > 0) {
+        setActualMinutes(Math.max(1, Math.round(totalTrackedSec / 60)));
+      } else {
+        setActualMinutes(task.estimatedDuration || task.reminder?.durationMinutes || 0);
+      }
     }
   }, [task]);
 
   if (!isOpen || !task) return null;
+
+  const runningSecNow = task.timerStartedAt
+    ? Math.max(0, Math.floor((Date.now() - new Date(task.timerStartedAt).getTime()) / 1000))
+    : 0;
+  const totalTrackedSeconds = (task.accumulatedActiveSeconds || 0) + runningSecNow;
+  const trackedHrs = Math.floor(totalTrackedSeconds / 3600);
+  const trackedMins = Math.floor((totalTrackedSeconds % 3600) / 60);
+  const trackedSecs = totalTrackedSeconds % 60;
+  const formattedTracked =
+    trackedHrs > 0
+      ? `${trackedHrs}h ${String(trackedMins).padStart(2, '0')}m ${String(trackedSecs).padStart(2, '0')}s`
+      : `${String(trackedMins).padStart(2, '0')}:${String(trackedSecs).padStart(2, '0')}`;
 
   const linkedGoal = goals.find(g => g.id === task.goalId);
   const repeating = isTaskRepeating(task);
@@ -81,7 +101,12 @@ export const TaskCompleteModal: React.FC<TaskCompleteModalProps> = ({ isOpen, on
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             />
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              This logged time will automatically roll up into linked Goal's Effort & % Completion.
+              {totalTrackedSeconds > 0
+                ? `Tracked via Play/Pause timer: ${formattedTracked} across ${(task.timerSessions?.length || 0) + (task.timerStartedAt ? 1 : 0)} session(s).`
+                : 'No Play/Pause timer recorded — pre-filled with estimated duration.'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              This logged time will automatically roll up into linked Goal&apos;s Effort &amp; % Completion.
             </p>
           </div>
 

@@ -30,7 +30,10 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
     gistSyncError,
     syncPullFromGist,
     syncPushToGist,
-    createAndBindSecretGist
+    createAndBindSecretGist,
+    barkConfig,
+    setBarkConfig,
+    sendBarkNotification
   } = usePlanner();
 
   const [token, setToken] = useState(gistConfig.token);
@@ -339,6 +342,55 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
               Includes tasks, reminders, routines &amp; day events with alerts. For native Apple Reminders sync, run Scriptable with{' '}
               <code className="font-mono">sync:day</code> or <code className="font-mono">sync:month</code>.
             </p>
+          </div>
+
+          {/* Bark iOS Push Notifications */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                📲 Bark iOS Push Alerts (Time-Sensitive)
+              </span>
+              <label className="flex items-center space-x-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={barkConfig.enabled}
+                  onChange={e => setBarkConfig(prev => ({ ...prev, enabled: e.target.checked }))}
+                  className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                />
+                <span className="text-[11px] font-semibold">Enable</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={barkConfig.serverUrl}
+                onChange={e => setBarkConfig(prev => ({ ...prev, serverUrl: e.target.value }))}
+                placeholder="https://api.day.app"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-mono"
+              />
+              <input
+                type="password"
+                value={barkConfig.deviceKey}
+                onChange={e => setBarkConfig(prev => ({ ...prev, deviceKey: e.target.value }))}
+                placeholder="Bark Device Key..."
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-mono"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={!barkConfig.enabled || !barkConfig.deviceKey.trim()}
+              onClick={async () => {
+                try {
+                  await sendBarkNotification('Task Manager Connected', 'Bark Time-Sensitive push alerts are working!', 'timeSensitive');
+                  setLocalMsg('Test Bark push sent to iPhone!');
+                } catch (err: any) {
+                  setLocalMsg(err?.message || 'Bark push failed.');
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-[11px] font-semibold"
+            >
+              Send Test Bark Alert
+            </button>
           </div>
 
           <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-200 dark:border-slate-800">
