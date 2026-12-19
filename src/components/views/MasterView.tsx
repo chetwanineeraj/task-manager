@@ -57,6 +57,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     currentTask,
     concurrentFocusTasks,
     previousTask,
+    completedTasks,
     upNextTask,
     nextInQueue,
     tasks,
@@ -85,6 +86,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
   const [nextQueuePreviewIdx, setNextQueuePreviewIdx] = useState<number>(0);
+  const [prevQueuePreviewIdx, setPrevQueuePreviewIdx] = useState<number>(0);
 
   // Separate main (regular) focus task from shadow focus task(s) so action buttons always act on the main task
   const isTaskShadow = (t?: Task | null) => {
@@ -208,11 +210,31 @@ export const MasterView: React.FC<MasterViewProps> = ({
     return [...queuedTasks, ...todayRoutines].sort((a, b) => a.timeMinutes - b.timeMinutes);
   }, [upNextTask, nextInQueue, mainTask?.id, shadowFocusTasks, routines, todayStr, todayDayType]);
 
+  const prevCompletedList = useMemo<Task[]>(() => {
+    const list = completedTasks
+      .filter(t => !t.isPastSnapshot && !t.isEmptyTimeTask && (t.status === 'completed' || t.status === 'skipped'))
+      .slice()
+      .sort((a, b) => {
+        const aTs = a.completedAt ? new Date(a.completedAt).getTime() : 0;
+        const bTs = b.completedAt ? new Date(b.completedAt).getTime() : 0;
+        if (bTs !== aTs) return bTs - aTs;
+        return b.order - a.order;
+      });
+    if (previousTask && !list.some(t => t.id === previousTask.id)) {
+      list.unshift(previousTask);
+    }
+    return list;
+  }, [completedTasks, previousTask]);
+
+  const safePrevIdx = prevCompletedList.length > 0 ? prevQueuePreviewIdx % prevCompletedList.length : 0;
+  const displayedPrevTask = prevCompletedList[safePrevIdx] || null;
+
   const safePreviewIdx = queuePreviewList.length > 0 ? nextQueuePreviewIdx % queuePreviewList.length : 0;
   const displayedNextItem = queuePreviewList[safePreviewIdx] || null;
 
   useEffect(() => {
     setNextQueuePreviewIdx(0);
+    setPrevQueuePreviewIdx(0);
   }, [mainTask?.id]);
 
   // 3. Today's Events split by End < Now, Start <= Now <= End, Start > Now
@@ -504,15 +526,23 @@ export const MasterView: React.FC<MasterViewProps> = ({
           <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
-              disabled={!previousTask}
-              onClick={() => previousTask && promoteTaskToFocus(previousTask.id)}
-              title={previousTask ? `Bring "${previousTask.title}" back to focus` : 'No previous task'}
-              className="inline-flex items-center space-x-1 max-w-[46%] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition-colors"
+              disabled={prevCompletedList.length <= 1}
+              onClick={() => setPrevQueuePreviewIdx(prev => (prev + 1) % Math.max(1, prevCompletedList.length))}
+              title={
+                displayedPrevTask
+                  ? prevCompletedList.length > 1
+                    ? `${displayedPrevTask.title} — click to browse previous completed tasks`
+                    : `Previous completed: ${displayedPrevTask.title}`
+                  : 'No previous completed task'
+              }
+              className="inline-flex items-center space-x-1 max-w-[46%] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-70 text-slate-700 dark:text-slate-200 transition-colors"
             >
               <ChevronLeft className="w-3 h-3 shrink-0" />
-              <span className="font-mono uppercase text-[10px] text-slate-500 shrink-0">Prev:</span>
+              <span className="font-mono uppercase text-[10px] text-slate-500 shrink-0">
+                Prev{prevCompletedList.length > 1 ? ` (${safePrevIdx + 1}/${prevCompletedList.length})` : ''}:
+              </span>
               <span className="font-semibold truncate">
-                {previousTask ? previousTask.title : 'None'}
+                {displayedPrevTask ? displayedPrevTask.title : 'None'}
               </span>
             </button>
 
