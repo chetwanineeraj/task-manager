@@ -188,6 +188,8 @@ struct TaskManagerWebView: UIViewRepresentable {
                 NotificationManager.shared.requestPermission()
             case "scheduleNotification":
                 handleScheduleNotification(body["payload"] as? [String: Any])
+            case "replaceNotificationsByPrefix":
+                handleReplaceNotificationsByPrefix(body["payload"] as? [String: Any])
             case "cancelNotification":
                 if let id = (body["payload"] as? [String: Any])?["id"] as? String {
                     NotificationManager.shared.cancel(id: id)
@@ -229,17 +231,19 @@ struct TaskManagerWebView: UIViewRepresentable {
             LiveActivityManager.shared.sync(snapshot: snapshot)
         }
 
+        private func parseIsoDate(_ iso: String) -> Date? {
+            let f1 = ISO8601DateFormatter()
+            f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return f1.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        }
+
         private func handleScheduleNotification(_ payload: [String: Any]?) {
             guard let p = payload,
                   let id = p["id"] as? String,
                   let title = p["title"] as? String,
                   let body = p["body"] as? String,
-                  let fireAtIso = p["fireAtIso"] as? String else { return }
-
-            let f1 = ISO8601DateFormatter()
-            f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let fireDate = f1.date(from: fireAtIso) ?? ISO8601DateFormatter().date(from: fireAtIso)
-            guard let date = fireDate else { return }
+                  let fireAtIso = p["fireAtIso"] as? String,
+                  let date = parseIsoDate(fireAtIso) else { return }
 
             NotificationManager.shared.schedule(
                 id: id,
@@ -250,6 +254,32 @@ struct TaskManagerWebView: UIViewRepresentable {
                 withTaskActions: (p["withTaskActions"] as? Bool) ?? true,
                 urgent: (p["urgent"] as? Bool) ?? false
             )
+        }
+
+        private func handleReplaceNotificationsByPrefix(_ payload: [String: Any]?) {
+            guard let p = payload,
+                  let prefix = p["prefix"] as? String else { return }
+            let rawItems = (p["items"] as? [[String: Any]]) ?? []
+            var items: [NotificationManager.NotificationItem] = []
+            for item in rawItems {
+                guard let id = item["id"] as? String,
+                      let title = item["title"] as? String,
+                      let body = item["body"] as? String,
+                      let fireAtIso = item["fireAtIso"] as? String,
+                      let date = parseIsoDate(fireAtIso) else { continue }
+                items.append(
+                    NotificationManager.NotificationItem(
+                        id: id,
+                        title: title,
+                        body: body,
+                        fireDate: date,
+                        taskId: item["taskId"] as? String,
+                        withTaskActions: (item["withTaskActions"] as? Bool) ?? true,
+                        urgent: (item["urgent"] as? Bool) ?? false
+                    )
+                )
+            }
+            NotificationManager.shared.replaceByPrefix(prefix, items: items)
         }
 
         private func flushPendingAction() {
@@ -272,8 +302,10 @@ struct TaskManagerWebView: UIViewRepresentable {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
-        // Flush any queued widget/notification action after initial page load.
+        // Flush any queued widget/notification action after initial page load,
+        // and ensure notification permission prompt is requested once the window is visible.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            NotificationManager.shared.requestPermission()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.flushPendingAction()
             }

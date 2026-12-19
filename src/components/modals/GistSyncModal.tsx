@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { formatDate } from '../../utils/dateUtils';
 import { downloadIcsFile, generateScheduleIcs, getMonthRangeForDate } from '../../utils/icsExport';
+import { isNativeIOSApp, scheduleNativeNotification } from '../../utils/iosBridge';
 import {
   Cloud,
   CheckCircle2,
@@ -404,6 +405,34 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
               Send Test Bark Alert
             </button>
           </div>
+
+          {isNativeIOSApp() && (
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="font-semibold text-slate-700 dark:text-slate-300">
+                🔔 Native iOS Notification Test
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Fires a notification with sound and <strong>Start / Stop</strong>, <strong>↩ Queue</strong>, and <strong>✓ Complete</strong> actions in 5 seconds (lock screen or pull down banner to see buttons).
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  scheduleNativeNotification({
+                    id: `test-alarm-${Date.now()}`,
+                    title: '⏰ Test Alarm: Task Manager',
+                    body: 'Hold or pull down this notification to tap Start / Stop, Queue, or Complete.',
+                    fireAtIso: new Date(Date.now() + 5000).toISOString(),
+                    withTaskActions: true,
+                    urgent: true
+                  });
+                  setLocalMsg('Test iOS notification scheduled — fires in 5 seconds!');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+              >
+                Send Test Notification (5s)
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button

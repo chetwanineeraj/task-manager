@@ -50,6 +50,38 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    struct NotificationItem {
+        let id: String
+        let title: String
+        let body: String
+        let fireDate: Date
+        let taskId: String?
+        let withTaskActions: Bool
+        let urgent: Bool
+    }
+
+    private let syncQueue = DispatchQueue(label: "com.goalplanner.taskmanager.notifications")
+
+    private func makeRequest(from item: NotificationItem) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = item.title
+        content.body = item.body
+        // Use `.default` sound + `.active` interruption level so sound & banners work
+        // reliably on all free/sideloaded builds without restricted entitlements.
+        content.sound = .default
+        content.interruptionLevel = .active
+        if item.withTaskActions {
+            content.categoryIdentifier = Self.taskCategoryId
+        }
+        if let taskId = item.taskId {
+            content.userInfo = ["taskId": taskId]
+        }
+
+        let interval = max(1, item.fireDate.timeIntervalSinceNow)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+        return UNNotificationRequest(identifier: item.id, content: content, trigger: trigger)
+    }
+
     func schedule(
         id: String,
         title: String,
@@ -59,49 +91,60 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         withTaskActions: Bool,
         urgent: Bool
     ) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        // NOTE: `.defaultCritical` is silently muted unless the app has Apple's restricted
-        // Critical Alerts entitlement. `.default` + `.timeSensitive` always plays a sound
-        // and breaks through Focus modes on standard/sideloaded builds.
-        content.sound = .default
-        if urgent {
-            content.interruptionLevel = .timeSensitive
+        let item = NotificationItem(
+            id: id,
+            title: title,
+            body: body,
+            fireDate: fireDate,
+            taskId: taskId,
+            withTaskActions: withTaskActions,
+            urgent: urgent
+        )
+        let center = UNUserNotificationCenter.current()
+        let request = makeRequest(from: item)
+        syncQueue.async {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            center.add(request, withCompletionHandler: nil)
         }
-        if withTaskActions {
-            content.categoryIdentifier = Self.taskCategoryId
-        }
-        if let taskId = taskId {
-            content.userInfo = ["taskId": taskId]
-        }
+    }
 
-        let interval = max(1, fireDate.timeIntervalSinceNow)
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    func replaceByPrefix(_ prefix: String, items: [NotificationItem]) {
+        let center = UNUserNotificationCenter.current()
+        syncQueue.async {
+            let sem = DispatchSemaphore(value: 0)
+            center.getPendingNotificationRequests { requests in
+                let oldIds = requests
+                    .map(\.identifier)
+                    .filter { $0.hasPrefix(prefix) }
+                if !oldIds.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: oldIds)
+                }
+                for item in items {
+                    let req = self.makeRequest(from: item)
+                    center.add(req, withCompletionHandler: nil)
+                }
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 5.0)
+        }
     }
 
     func cancel(id: String) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
-    }
-
-    func cancelByPrefix(_ prefix: String) {
         let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { requests in
-            let ids = requests
-                .map(\.identifier)
-                .filter { $0.hasPrefix(prefix) }
-            if !ids.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: ids)
-            }
+        syncQueue.async {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
         }
     }
 
+    func cancelByPrefix(_ prefix: String) {
+        replaceByPrefix(prefix, items: [])
+    }
+
     func cancelAll() {
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        let center = UNUserNotificationCenter.current()
+        syncQueue.async {
+            center.removeAllPendingNotificationRequests()
+        }
     }
 
     // Show banners even when app is in foreground.

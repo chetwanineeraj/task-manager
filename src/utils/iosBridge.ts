@@ -67,6 +67,13 @@ export function scheduleNativeNotification(payload: NativeScheduleNotificationPa
   post('scheduleNotification', payload);
 }
 
+export function replaceNativeNotificationsByPrefix(
+  prefix: string,
+  items: NativeScheduleNotificationPayload[]
+) {
+  post('replaceNotificationsByPrefix', { prefix, items });
+}
+
 export function cancelNativeNotification(id: string) {
   post('cancelNotification', { id });
 }

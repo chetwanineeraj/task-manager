@@ -17,7 +17,7 @@ import {
 import {
   isNativeIOSApp,
   syncNativeMasterSnapshot,
-  scheduleNativeNotification,
+  replaceNativeNotificationsByPrefix,
   cancelNativeNotification,
   cancelNativeNotificationsByPrefix,
   endNativeLiveActivity
@@ -514,16 +514,17 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
     const fireAtIso = new Date(Date.now() + remainingSec * 1000).toISOString();
     if (isNativeIOSApp()) {
-      cancelNativeNotificationsByPrefix('task-end-');
-      scheduleNativeNotification({
-        id: `task-end-${mainTask.id}`,
-        title: `⏰ Time's up: ${mainTask.title}`,
-        body: `Allocated ${mainTask.estimatedDuration}m finished — stop or mark complete.`,
-        fireAtIso,
-        taskId: mainTask.id,
-        withTaskActions: true,
-        urgent: true
-      });
+      replaceNativeNotificationsByPrefix('task-end-', [
+        {
+          id: `task-end-${mainTask.id}`,
+          title: `⏰ Time's up: ${mainTask.title}`,
+          body: `Allocated ${mainTask.estimatedDuration}m finished — stop or mark complete.`,
+          fireAtIso,
+          taskId: mainTask.id,
+          withTaskActions: true,
+          urgent: true
+        }
+      ]);
     }
 
     alarmTimeoutRef.current = window.setTimeout(() => {
@@ -553,26 +554,28 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
   useEffect(() => {
     if (!isNativeIOSApp()) return;
-    cancelNativeNotificationsByPrefix('event-start-');
-
     const now = new Date();
-    nextEvents.forEach(ev => {
-      const startMin = parseTimeToMinutes(ev.time || '');
-      if (startMin >= 9999) return;
-      const fireDate = new Date(now);
-      fireDate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);
-      if (fireDate.getTime() <= now.getTime() + 1000) return;
+    const items = nextEvents
+      .map(ev => {
+        const startMin = parseTimeToMinutes(ev.time || '');
+        if (startMin >= 9999) return null;
+        const fireDate = new Date(now);
+        fireDate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);
+        if (fireDate.getTime() <= now.getTime() + 1000) return null;
 
-      const dur = Math.max(1, ev.duration || 30);
-      scheduleNativeNotification({
-        id: `event-start-${ev.id}-${todayStr}`,
-        title: `📅 Upcoming: ${ev.title}`,
-        body: `Starts at ${formatTime12Hour(ev.time || '09:00')} (${dur}m)`,
-        fireAtIso: fireDate.toISOString(),
-        withTaskActions: false,
-        urgent: true
-      });
-    });
+        const dur = Math.max(1, ev.duration || 30);
+        return {
+          id: `event-start-${ev.id}-${todayStr}`,
+          title: `📅 Upcoming: ${ev.title}`,
+          body: `Starts at ${formatTime12Hour(ev.time || '09:00')} (${dur}m)`,
+          fireAtIso: fireDate.toISOString(),
+          withTaskActions: false,
+          urgent: true
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    replaceNativeNotificationsByPrefix('event-start-', items);
   }, [upcomingEventsKey, todayStr]);
 
   const modalEvents =
