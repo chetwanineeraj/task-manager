@@ -104,7 +104,6 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
   const regularFocus = allActiveFocus.find(t => !isTaskShadow(t)) || null;
   const mainTask = regularFocus || allActiveFocus[0] || null;
-  const shadowFocusTasks = allActiveFocus.filter(t => t.id !== mainTask?.id && isTaskShadow(t));
 
   // True wall-clock timer: always computed from persisted timerStartedAt / activeLegStartedAt
   const activeStartIso = mainTask?.timerStartedAt || mainTask?.activeLegStartedAt;
@@ -127,6 +126,44 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const todayStr = getTodayDateStr(nowDate);
   const todayDayType = resolveDayType(todayStr, dayClassifications);
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+  const isInTimeWindowNow = (startTime?: string, endTime?: string, durationMins?: number) => {
+    if (!startTime) return false;
+    const startMin = parseTimeToMinutes(startTime);
+    if (startMin >= 9999) return false;
+    let endMin = startMin + Math.max(1, durationMins || 30);
+    if (endTime) {
+      const parsedEnd = parseTimeToMinutes(endTime);
+      if (parsedEnd < 9999 && parsedEnd > startMin) endMin = parsedEnd;
+    }
+    return nowMinutes >= startMin && nowMinutes <= endMin;
+  };
+
+  // Show ALL concurrent Shadow tasks:
+  // 1) Any in_progress Shadow task
+  // 2) Any pending Shadow task whose scheduled window overlaps current time
+  const activeShadowTasks = allActiveFocus.filter(t => t.id !== mainTask?.id && isTaskShadow(t));
+  const pendingShadowNow = tasks.filter(
+    t =>
+      !t.isPastSnapshot &&
+      t.status === 'pending' &&
+      t.id !== mainTask?.id &&
+      !activeShadowTasks.some(a => a.id === t.id) &&
+      isTaskShadow(t) &&
+      isTaskScheduledOnDate(t, todayStr, todayDayType) &&
+      !isTaskSkippedOnDate(t, todayStr) &&
+      isInTimeWindowNow(t.sdt, t.edt, t.estimatedDuration || t.reminder?.durationMinutes)
+  );
+  const shadowFocusTasks = [...activeShadowTasks, ...pendingShadowNow];
+
+  // Also show any Shadow DayEvents active right now
+  const shadowEventsNow = dayEvents.filter(
+    e =>
+      !e.isPastSnapshot &&
+      Boolean(e.isShadow) &&
+      isEventForDate(e, todayStr, todayDayType) &&
+      isInTimeWindowNow(e.time, undefined, e.duration)
+  );
 
   const runningDeltaSeconds = activeStartIso
     ? Math.max(0, Math.floor((nowMs - new Date(activeStartIso).getTime()) / 1000))
@@ -388,8 +425,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
             )}
           </div>
 
-          {/* Simultaneous Shadow Task(s) shown in light grey */}
-          {shadowFocusTasks.length > 0 && (
+          {/* Simultaneous Shadow Task(s) & Shadow Event(s) shown in light grey */}
+          {(shadowFocusTasks.length > 0 || shadowEventsNow.length > 0) && (
             <div className="mt-2 flex flex-wrap gap-2">
               {shadowFocusTasks.map(st => (
                 <div
@@ -398,6 +435,15 @@ export const MasterView: React.FC<MasterViewProps> = ({
                 >
                   <span className="font-mono text-[10px] uppercase font-semibold">Shadow:</span>
                   <span className="font-medium truncate max-w-[220px]">{st.title}</span>
+                </div>
+              ))}
+              {shadowEventsNow.map(se => (
+                <div
+                  key={'se-' + se.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-400 dark:text-slate-400"
+                >
+                  <span className="font-mono text-[10px] uppercase font-semibold">Shadow Event:</span>
+                  <span className="font-medium truncate max-w-[220px]">{se.title}</span>
                 </div>
               ))}
             </div>
