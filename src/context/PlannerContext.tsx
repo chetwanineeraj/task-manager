@@ -710,6 +710,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     else if (activeTab === 'cal') setViewDropdownSelection('Visual Google Calendar Grid');
     else if (activeTab === 'notes') setViewDropdownSelection('Notes & Audit Trail');
     else if (activeTab === 'audit') setViewDropdownSelection('Time Audit (Logged vs Unlogged)');
+    else if (activeTab === 'master') setViewDropdownSelection('Master Focus View');
   }, [activeTab]);
 
   const addNote: PlannerContextType['addNote'] = ({
@@ -1499,24 +1500,53 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const returnTaskToQueue = (taskId: string) => {
     const now = new Date();
     const nowIso = now.toISOString();
+    const todayStr = formatDate(now);
+    const todayDayType = resolveDayType(todayStr, dayClassifications);
+
     setTasks(prev => {
-      const maxOrder = prev
+      const target = prev.find(t => t.id === taskId && !t.isPastSnapshot);
+      if (!target) return prev;
+
+      // Order all currently eligible non-empty active/pending tasks except the returned one
+      const others = prev
         .filter(
           t =>
+            t.id !== taskId &&
             !t.isPastSnapshot &&
             !t.isEmptyTimeTask &&
-            (t.status === 'pending' || t.status === 'in_progress')
+            (t.status === 'pending' || t.status === 'in_progress') &&
+            isTaskEligibleForDate(t, todayStr, todayDayType)
         )
-        .reduce((m, t) => Math.max(m, t.order || 0), 0);
+        .sort(compareQueueTasks);
+
+      const otherIds = new Map<string, number>();
+      others.forEach((t, idx) => otherIds.set(t.id, idx));
+
+      const nextFocusId = others[0]?.id;
+      const tailOrder = others.length;
+
       return prev.map(t => {
-        if (t.id !== taskId || t.isPastSnapshot) return t;
-        const closed = closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), now);
-        return {
-          ...closed,
-          status: 'pending' as TaskStatus,
-          order: t.isEmptyTimeTask ? 999999 : maxOrder + 1,
-          lastUpdated: nowIso
-        };
+        if (t.id === taskId) {
+          const closed = closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), now);
+          return {
+            ...closed,
+            status: 'pending' as TaskStatus,
+            order: t.isEmptyTimeTask ? 999999 : tailOrder,
+            manualOrderPinned: !t.isEmptyTimeTask,
+            lastUpdated: nowIso
+          };
+        }
+        if (otherIds.has(t.id)) {
+          const isNext = t.id === nextFocusId && target.status === 'in_progress';
+          return {
+            ...t,
+            order: otherIds.get(t.id)!,
+            manualOrderPinned: true,
+            status: isNext ? ('in_progress' as TaskStatus) : t.status,
+            lastUpdated: nowIso
+          };
+        }
+        return t;
       });
     });
   };

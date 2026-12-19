@@ -15,7 +15,8 @@ import {
   Cloud,
   Database,
   StickyNote,
-  Activity
+  Activity,
+  LayoutGrid
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -58,7 +59,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'budget', label: 'Budget', icon: <PieChart className="w-4 h-4" /> },
     { id: 'cal', label: 'Cal', icon: <Calendar className="w-4 h-4" /> },
     { id: 'audit', label: 'Time Log', icon: <Activity className="w-4 h-4" /> },
-    { id: 'notes', label: 'Notes', icon: <StickyNote className="w-4 h-4" /> }
+    { id: 'notes', label: 'Notes', icon: <StickyNote className="w-4 h-4" /> },
+    { id: 'master', label: 'Master View', icon: <LayoutGrid className="w-4 h-4" /> }
   ];
 
   return (
@@ -96,6 +98,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <option value="cal">Visual Calendar (Google Cal Style)</option>
               <option value="audit">Time Audit &amp; Logging Report</option>
               <option value="notes">Notes &amp; Audit Trail</option>
+              <option value="master">Master Focus View (Minimal)</option>
             </select>
           </div>
 

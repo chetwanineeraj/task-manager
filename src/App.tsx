@@ -9,6 +9,7 @@ import { FutureMonthBudgetView } from './components/views/FutureMonthBudgetView'
 import { VisualCalendarView } from './components/views/VisualCalendarView';
 import { TimeAuditView } from './components/views/TimeAuditView';
 import { NotesView } from './components/views/NotesView';
+import { MasterView } from './components/views/MasterView';
 
 // Modals
 import { AddTaskModal } from './components/modals/AddTaskModal';
@@ -69,18 +70,30 @@ const MainLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen lg:h-full flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
-      {/* Top Persistent Bar */}
-      <Navbar
-        onOpenAddTask={() => handleOpenAddTask()}
-        onOpenAddGoal={handleOpenAddGoal}
-        onOpenAddRoutine={() => setIsAddRoutineOpen(true)}
-        onOpenAddEvent={() => handleOpenAddEvent()}
-        onOpenGistSync={() => setIsGistSyncOpen(true)}
-        onOpenBackupRestore={() => setIsBackupRestoreOpen(true)}
-      />
+      {/* Top Persistent Bar (hidden in dedicated Master View) */}
+      {activeTab !== 'master' && (
+        <Navbar
+          onOpenAddTask={() => handleOpenAddTask()}
+          onOpenAddGoal={handleOpenAddGoal}
+          onOpenAddRoutine={() => setIsAddRoutineOpen(true)}
+          onOpenAddEvent={() => handleOpenAddEvent()}
+          onOpenGistSync={() => setIsGistSyncOpen(true)}
+          onOpenBackupRestore={() => setIsBackupRestoreOpen(true)}
+        />
+      )}
 
       {/* Main View Area */}
       <main className="flex-1 flex flex-col lg:min-h-0 lg:overflow-hidden">
+        {activeTab === 'master' && (
+          <MasterView
+            onOpenAddTask={() => handleOpenAddTask()}
+            onOpenAddGoal={handleOpenAddGoal}
+            onOpenAddRoutine={() => setIsAddRoutineOpen(true)}
+            onOpenAddEvent={() => handleOpenAddEvent()}
+            onPromptCompleteTask={task => setTaskToComplete(task)}
+          />
+        )}
+
         {activeTab === 'exec' && (
           <DailyExecutionDashboard
             onOpenMasterRepos={handleOpenMasterRepos}

@@ -191,4 +191,4 @@ export interface GapLogEntry {
   note?: string;
 }
 
-export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal' | 'notes' | 'audit';
+export type ActiveTab = 'exec' | 'goals' | 'week' | 'month' | 'budget' | 'cal' | 'notes' | 'audit' | 'master';

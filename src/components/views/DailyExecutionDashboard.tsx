@@ -112,7 +112,6 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
   const [newInvDuration, setNewInvDuration] = useState<string>('30');
   const [quickNoteText, setQuickNoteText] = useState<string>('');
   const [noteSavedToast, setNoteSavedToast] = useState<boolean>(false);
-  const [focusDrawerTab, setFocusDrawerTab] = useState<'none' | 'details' | 'notes' | 'schedule' | 'masters'>('none');
 
   // Persistent Play/Pause Stopwatch tick for active task
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -164,7 +163,28 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
       isEventForDate(e, liveTodayStr, liveTodayDayType)
   );
 
-  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const nowDate = new Date(nowMs);
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+  const isEventInActiveWindow = (evt: { time?: string; duration?: number }) => {
+    const startMin = parseTimeToMinutes(evt.time || '00:00');
+    if (startMin >= 9999) return false;
+    const endMin = startMin + Math.max(1, evt.duration || 30);
+    return nowMinutes >= startMin && nowMinutes <= endMin;
+  };
+
+  const isTaskInActiveWindow = (task: Task) => {
+    if (!task.sdt) return false;
+    const startMin = parseTimeToMinutes(task.sdt);
+    if (startMin >= 9999) return false;
+    let endMin = startMin + Math.max(1, task.estimatedDuration || task.reminder?.durationMinutes || 30);
+    if (task.edt) {
+      const parsedEnd = parseTimeToMinutes(task.edt);
+      if (parsedEnd < 9999 && parsedEnd > startMin) endMin = parsedEnd;
+    }
+    return nowMinutes >= startMin && nowMinutes <= endMin;
+  };
+
   const autoPushedEvents = todayEvents.filter(e => {
     if (!e.autoPush) return false;
     const evtMins = parseTimeToMinutes(e.time || '00:00');
@@ -578,170 +598,111 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </div>
                 </div>
 
-                {/* Compact 1-Line Summary (Uncluttered) */}
-                <div className="mt-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1 bg-slate-50 dark:bg-slate-800/70 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700/80">
-                  <span>
-                    Sched: <strong className="text-slate-900 dark:text-white">{formatTime12Hour(currentTask.sdt)}</strong> ({currentTask.estimatedDuration}m)
-                  </span>
-                  <span>
-                    Start: <strong className="text-slate-900 dark:text-white">{currentTask.startedAt ? formatIsoStamp(currentTask.startedAt) : 'Press ▶ Play'}</strong>
-                  </span>
-                  {currentTask.reminder?.enabled && (
-                    <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                      🚨 {currentTask.reminder.time}
+                {/* Task Metadata (Restored directly on Active Focus Card) */}
+                <div className="mt-4 font-mono text-xs space-y-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3.5 rounded-lg text-slate-800 dark:text-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
+                    <span className="text-slate-700 dark:text-slate-200 flex items-center">
+                      <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 mr-1.5 shrink-0" />
+                      Reminder:{' '}
+                      <strong className="ml-1 text-slate-900 dark:text-white">
+                        {currentTask.reminder?.enabled
+                          ? `${currentTask.reminder.time} (${currentTask.reminder.durationMinutes}m)`
+                          : 'None'}
+                      </strong>
                     </span>
-                  )}
-                </div>
-
-                {/* Collapsible Details & Quick Note Tabs (Hidden by default to keep Active Window clean) */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200 dark:border-slate-800 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setFocusDrawerTab(prev => (prev === 'notes' ? 'none' : 'notes'))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                      focusDrawerTab === 'notes'
-                        ? 'bg-amber-500 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    📝 Quick Note {activeTaskNotes.length > 0 ? `(${activeTaskNotes.length})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusDrawerTab(prev => (prev === 'details' ? 'none' : 'details'))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                      focusDrawerTab === 'details'
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    ℹ Details &amp; Timestamps
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusDrawerTab(prev => (prev === 'schedule' ? 'none' : 'schedule'))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                      focusDrawerTab === 'schedule'
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    📅 Reminders &amp; Events ({todayReminders.length + todayScheduleItems.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusDrawerTab(prev => (prev === 'masters' ? 'none' : 'masters'))}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                      focusDrawerTab === 'masters'
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    🗂 Masters
-                  </button>
-                </div>
-
-                {focusDrawerTab === 'details' && (
-                  <div className="mt-3 font-mono text-xs space-y-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3.5 rounded-lg text-slate-800 dark:text-slate-100">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
-                      <span className="text-slate-700 dark:text-slate-200 flex items-center">
-                        <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 mr-1.5 shrink-0" />
-                        Reminder:{' '}
-                        <strong className="ml-1 text-slate-900 dark:text-white">
-                          {currentTask.reminder?.enabled
-                            ? `${currentTask.reminder.time} (${currentTask.reminder.durationMinutes}m)`
-                            : 'None'}
-                        </strong>
-                      </span>
-                      <span className="text-slate-700 dark:text-slate-200 flex items-center">
-                        <ChevronRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mr-1 shrink-0" />
-                        Up Next:{' '}
-                        <strong className="ml-1 text-emerald-700 dark:text-emerald-400 font-bold font-sans">
-                          {upNextTask ? upNextTask.title : 'None in queue'}
-                        </strong>
-                      </span>
-                    </div>
-
-                    <div className="text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        Date: <strong className="text-slate-900 dark:text-white">{currentTask.sdt ? currentTask.sdt.split(' ')[0] : currentDate}</strong>
-                      </span>
-                      <span className="capitalize">
-                        Day Tag: <strong className="text-slate-900 dark:text-white">{currentTask.dayTypeTag}</strong>
-                      </span>
-                    </div>
-
-                    <div className="pt-1 text-slate-800 dark:text-slate-200 font-sans text-xs">
-                      <span className="font-mono text-slate-600 dark:text-slate-400 mr-1">Desc:</span>
-                      {currentTask.description || 'No detailed instructions provided.'}
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                      <span>
-                        Pushed: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.pushedToActiveAt)}</strong>
-                      </span>
-                      <span>
-                        Play Started: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.startedAt)}</strong>
-                      </span>
-                      <span>
-                        Sessions: <strong className="text-slate-900 dark:text-white">{(currentTask.timerSessions?.length || 0) + (timerRunning ? 1 : 0)}</strong>
-                      </span>
-                      {currentTask.completedAt && (
-                        <span>
-                          Completed: <strong className="text-emerald-700 dark:text-emerald-400">{currentTask.completedAt}</strong>
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-slate-700 dark:text-slate-200 flex items-center">
+                      <ChevronRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mr-1 shrink-0" />
+                      Up Next:{' '}
+                      <strong className="ml-1 text-emerald-700 dark:text-emerald-400 font-bold font-sans">
+                        {upNextTask ? upNextTask.title : 'None in queue'}
+                      </strong>
+                    </span>
                   </div>
-                )}
 
-                {focusDrawerTab === 'notes' && (
-                  <form onSubmit={handleAddActiveTaskNote} className="mt-3 pt-2">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center space-x-1">
-                        <StickyNote className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Quick Note (auto-tags Goal &amp; Task)</span>
+                  <div className="text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Date: <strong className="text-slate-900 dark:text-white">{currentTask.sdt ? currentTask.sdt.split(' ')[0] : currentDate}</strong>
+                    </span>
+                    <span>
+                      Scheduled:{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {formatTime12Hour(currentTask.sdt)} ({currentTask.estimatedDuration} mins)
+                      </strong>
+                    </span>
+                    <span className="capitalize">
+                      Day Tag: <strong className="text-slate-900 dark:text-white">{currentTask.dayTypeTag}</strong>
+                    </span>
+                  </div>
+
+                  <div className="pt-1 text-slate-800 dark:text-slate-200 font-sans text-xs">
+                    <span className="font-mono text-slate-600 dark:text-slate-400 mr-1">Desc:</span>
+                    {currentTask.description || 'No detailed instructions provided.'}
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>
+                      Pushed: <strong className="text-slate-900 dark:text-white">{formatIsoStamp(currentTask.pushedToActiveAt)}</strong>
+                    </span>
+                    <span>
+                      Play Started: <strong className="text-slate-900 dark:text-white">{currentTask.startedAt ? formatIsoStamp(currentTask.startedAt) : 'Press ▶ Play'}</strong>
+                    </span>
+                    <span>
+                      Sessions: <strong className="text-slate-900 dark:text-white">{(currentTask.timerSessions?.length || 0) + (timerRunning ? 1 : 0)}</strong>
+                    </span>
+                    {currentTask.completedAt && (
+                      <span>
+                        Completed: <strong className="text-emerald-700 dark:text-emerald-400">{currentTask.completedAt}</strong>
                       </span>
-                      {noteSavedToast && (
-                        <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                          Saved to Notes!
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={quickNoteText}
-                        onChange={e => setQuickNoteText(e.target.value)}
-                        placeholder={`Add note for "${currentTask.title}"...`}
-                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={!quickNoteText.trim()}
-                        className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white text-xs font-semibold shrink-0"
-                      >
-                        <Send className="w-3 h-3" />
-                        <span>Add Note</span>
-                      </button>
-                    </div>
-                    {activeTaskNotes.length > 0 && (
-                      <div className="mt-2 space-y-1">
-                        {activeTaskNotes.map(n => (
-                          <div
-                            key={n.id}
-                            className="text-[11px] px-2.5 py-1 rounded bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50 text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2"
-                          >
-                            <span className="truncate">{n.content}</span>
-                            <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                              {new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
                     )}
-                  </form>
-                )}
+                  </div>
+                </div>
+
+                {/* Inline Active Task Notes Capture (Restored directly on Active Focus Card) */}
+                <form onSubmit={handleAddActiveTaskNote} className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center space-x-1">
+                      <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Quick Note (auto-tags Goal &amp; Task)</span>
+                    </span>
+                    {noteSavedToast && (
+                      <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        Saved to Notes!
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={quickNoteText}
+                      onChange={e => setQuickNoteText(e.target.value)}
+                      placeholder={`Add note for "${currentTask.title}"...`}
+                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!quickNoteText.trim()}
+                      className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white text-xs font-semibold shrink-0"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Add Note</span>
+                    </button>
+                  </div>
+                  {activeTaskNotes.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {activeTaskNotes.map(n => (
+                        <div
+                          key={n.id}
+                          className="text-[11px] px-2.5 py-1 rounded bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50 text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate">{n.content}</span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            {new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </form>
               </div>
             ) : (
               <div className="text-center py-8 text-slate-500 dark:text-slate-400">
@@ -895,8 +856,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             )}
           </div>
 
-          {/* 4. Master Repository Shortcuts (shown when Masters drawer tab is active) */}
-          {focusDrawerTab === 'masters' && (
+          {/* 4. Master Repository Shortcuts (FR-1.3): 4 Quick-Launch Cards */}
           <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
             <button
               onClick={() => onOpenMasterRepos('tasks')}
@@ -927,10 +887,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200 font-sans">Event Master</span>
             </button>
           </div>
-          )}
 
-          {/* 5. TODAY'S ACTIVE REMINDERS & DAY EVENTS PANEL (shown when Schedule drawer tab is active) */}
-          {focusDrawerTab === 'schedule' && (
+          {/* 5. TODAY'S ACTIVE REMINDERS & DAY EVENTS PANEL */}
           <div className="shrink-0 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 font-mono text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center space-x-2">
@@ -1059,7 +1017,6 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </div>
             </div>
           </div>
-          )}
         </div>
 
         {/* ========================================================= */}
@@ -1200,10 +1157,16 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
             )}
 
             {/* Today's Day Events inside Execution Queue */}
-            {todayEvents.map(evt => (
+            {todayEvents.map(evt => {
+              const activeNow = isEventInActiveWindow(evt);
+              return (
               <div
                 key={'exec-evt-' + evt.id}
-                className="p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/25 transition-colors"
+                className={`p-2.5 rounded-lg border transition-colors ${
+                  activeNow
+                    ? 'border-amber-500 ring-2 ring-amber-400/70 bg-amber-50 dark:bg-amber-950/40'
+                    : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/25'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -1211,6 +1174,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                       <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 font-sans">
                         📅 Event
                       </span>
+                      {activeNow && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white font-sans">
+                          ● NOW
+                        </span>
+                      )}
                       {evt.isShadow && (
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300 font-sans">
                           Shadow
@@ -1232,14 +1200,19 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {/* Remaining Queue Items (#3+) */}
-            {nextInQueue.map((task, idx) => (
+            {nextInQueue.map((task, idx) => {
+              const activeNow = isTaskInActiveWindow(task);
+              return (
               <div
                 key={task.id}
                 className={`p-2.5 rounded-lg border transition-colors ${
-                  task.isEmptyTimeTask
+                  activeNow
+                    ? 'border-amber-500 ring-2 ring-amber-400/70 bg-amber-50 dark:bg-amber-950/35'
+                    : task.isEmptyTimeTask
                     ? 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
                     : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
@@ -1254,6 +1227,11 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                         <span className="font-sans font-semibold text-slate-800 dark:text-slate-200 block break-words">
                           {task.title}
                         </span>
+                        {activeNow && (
+                          <span className="text-[9px] font-mono bg-amber-500 text-white px-1.5 py-0.2 rounded uppercase font-bold">
+                            ● NOW
+                          </span>
+                        )}
                         {task.isEmptyTimeTask && (
                           <span className="text-[9px] font-mono bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.2 rounded uppercase font-bold">
                             Empty Fallback
@@ -1327,7 +1305,8 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {!currentTask && !upNextTask && nextInQueue.length === 0 && (
               <div className="text-center py-8 text-slate-400 font-sans text-xs">
