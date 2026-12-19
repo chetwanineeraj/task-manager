@@ -10,6 +10,7 @@ import { VisualCalendarView } from './components/views/VisualCalendarView';
 import { TimeAuditView } from './components/views/TimeAuditView';
 import { NotesView } from './components/views/NotesView';
 import { MasterView } from './components/views/MasterView';
+import { NativeIOSBridge } from './components/NativeIOSBridge';
 
 // Modals
 import { AddTaskModal } from './components/modals/AddTaskModal';
@@ -218,6 +219,7 @@ const MainLayout: React.FC = () => {
       />
 
       <RolloverResultModal />
+      <NativeIOSBridge onPromptCompleteTask={task => setTaskToComplete(task)} />
     </div>
   );
 };
