@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
-import { DayEvent, Task } from '../../types';
+import { DayEvent, Routine, Task } from '../../types';
 import {
   formatTime12Hour,
   getDaysInMonth,
   getTaskDurationOnDate,
   getTodayDateStr,
   isEventForDate,
+  isRoutineCompletedOnDate,
+  isRoutineScheduledOnDate,
   isTaskScheduledOnDate,
   isTaskSkippedOnDate,
   parseTimeToMinutes,
@@ -19,10 +21,11 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  LayoutGrid,
+  Home,
   Pause,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   Send,
   X
@@ -38,6 +41,10 @@ interface MasterViewProps {
 
 type EventsModalMode = null | 'past' | 'due' | 'next';
 
+type QueuePreviewItem =
+  | { kind: 'task'; id: string; title: string; timeMinutes: number; task: Task }
+  | { kind: 'routine'; id: string; title: string; timeMinutes: number; routine: Routine };
+
 export const MasterView: React.FC<MasterViewProps> = ({
   onOpenAddTask,
   onOpenAddGoal,
@@ -48,11 +55,13 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const {
     setActiveTab,
     currentTask,
+    concurrentFocusTasks,
     previousTask,
     upNextTask,
     nextInQueue,
     tasks,
     goals,
+    routines,
     dayEvents,
     dayClassifications,
     inventoryTasks,
@@ -64,6 +73,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     pauseTaskLeg,
     pushInventoryTaskToQueue,
     promoteTaskToFocus,
+    completeRoutine,
     toggleDayEventComplete,
     addNote
   } = usePlanner();
@@ -76,22 +86,41 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
   const [nextQueuePreviewIdx, setNextQueuePreviewIdx] = useState<number>(0);
 
-  const queuePreviewList = useMemo(
-    () => [upNextTask, ...nextInQueue].filter((t): t is Task => Boolean(t)),
-    [upNextTask, nextInQueue]
-  );
-  const safePreviewIdx = queuePreviewList.length > 0 ? nextQueuePreviewIdx % queuePreviewList.length : 0;
-  const displayedNextTask = queuePreviewList[safePreviewIdx] || null;
+  // Separate main (regular) focus task from shadow focus task(s) so action buttons always act on the main task
+  const isTaskShadow = (t?: Task | null) => {
+    if (!t) return false;
+    const g = t.goalId ? goals.find(goal => goal.id === t.goalId) : undefined;
+    return Boolean(t.isShadow || g?.isShadow);
+  };
+
+  const allActiveFocus = useMemo(() => {
+    const list: Task[] = [];
+    if (currentTask) list.push(currentTask);
+    for (const ct of concurrentFocusTasks) {
+      if (!list.some(item => item.id === ct.id)) list.push(ct);
+    }
+    return list;
+  }, [currentTask, concurrentFocusTasks]);
+
+  const regularFocus = allActiveFocus.find(t => !isTaskShadow(t)) || null;
+  const mainTask = regularFocus || allActiveFocus[0] || null;
+  const shadowFocusTasks = allActiveFocus.filter(t => t.id !== mainTask?.id && isTaskShadow(t));
+
+  // True wall-clock timer: always computed from persisted timerStartedAt / activeLegStartedAt
+  const activeStartIso = mainTask?.timerStartedAt || mainTask?.activeLegStartedAt;
+  const isTimerRunning = Boolean(activeStartIso);
 
   useEffect(() => {
-    setNextQueuePreviewIdx(0);
-  }, [currentTask?.id]);
-
-  // Tick every second when timer is running, else every 30s to keep event buckets fresh
-  const isTimerRunning = Boolean(currentTask?.timerStartedAt || currentTask?.activeLegStartedAt);
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), isTimerRunning ? 1000 : 30000);
-    return () => window.clearInterval(id);
+    const syncClock = () => setNowMs(Date.now());
+    syncClock();
+    const id = window.setInterval(syncClock, isTimerRunning ? 1000 : 30000);
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
   }, [isTimerRunning]);
 
   const nowDate = new Date(nowMs);
@@ -99,10 +128,10 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const todayDayType = resolveDayType(todayStr, dayClassifications);
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
 
-  const runningDeltaSeconds = currentTask?.timerStartedAt
-    ? Math.max(0, Math.floor((nowMs - new Date(currentTask.timerStartedAt).getTime()) / 1000))
+  const runningDeltaSeconds = activeStartIso
+    ? Math.max(0, Math.floor((nowMs - new Date(activeStartIso).getTime()) / 1000))
     : 0;
-  const elapsedSeconds = (currentTask?.accumulatedActiveSeconds || 0) + runningDeltaSeconds;
+  const elapsedSeconds = (mainTask?.accumulatedActiveSeconds || 0) + runningDeltaSeconds;
 
   const formatTimer = (totalSec: number) => {
     const hrs = Math.floor(totalSec / 3600);
@@ -111,6 +140,43 @@ export const MasterView: React.FC<MasterViewProps> = ({
     if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
+
+  // Merge queued tasks + today's uncompleted routines chronologically for Next preview
+  const queuePreviewList = useMemo<QueuePreviewItem[]>(() => {
+    const queuedTasks = [upNextTask, ...nextInQueue]
+      .filter((t): t is Task => Boolean(t && t.id !== mainTask?.id && !shadowFocusTasks.some(s => s.id === t.id)))
+      .map(t => ({
+        kind: 'task' as const,
+        id: t.id,
+        title: t.title,
+        timeMinutes: parseTimeToMinutes(t.sdt || '23:59'),
+        task: t
+      }));
+
+    const todayRoutines = routines
+      .filter(
+        r =>
+          !r.isPastSnapshot &&
+          isRoutineScheduledOnDate(r, todayStr, todayDayType) &&
+          !isRoutineCompletedOnDate(r, todayStr)
+      )
+      .map(r => ({
+        kind: 'routine' as const,
+        id: `rout-${r.id}`,
+        title: r.name,
+        timeMinutes: parseTimeToMinutes(r.time || '07:00'),
+        routine: r
+      }));
+
+    return [...queuedTasks, ...todayRoutines].sort((a, b) => a.timeMinutes - b.timeMinutes);
+  }, [upNextTask, nextInQueue, mainTask?.id, shadowFocusTasks, routines, todayStr, todayDayType]);
+
+  const safePreviewIdx = queuePreviewList.length > 0 ? nextQueuePreviewIdx % queuePreviewList.length : 0;
+  const displayedNextItem = queuePreviewList[safePreviewIdx] || null;
+
+  useEffect(() => {
+    setNextQueuePreviewIdx(0);
+  }, [mainTask?.id]);
 
   // 3. Today's Events split by End < Now, Start <= Now <= End, Start > Now
   const { pastEvents, dueEvents, nextEvents } = useMemo(() => {
@@ -225,13 +291,13 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const handleSaveNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteText.trim()) return;
-    const goal = currentTask?.goalId ? goals.find(g => g.id === currentTask.goalId) : undefined;
+    const goal = mainTask?.goalId ? goals.find(g => g.id === mainTask.goalId) : undefined;
     addNote({
       content: noteText.trim(),
-      noteType: currentTask ? 'task' : 'general',
-      taskId: currentTask?.id,
-      taskTitle: currentTask?.title,
-      goalId: currentTask?.goalId,
+      noteType: mainTask ? 'task' : 'general',
+      taskId: mainTask?.id,
+      taskTitle: mainTask?.title,
+      goalId: mainTask?.goalId,
       goalName: goal?.name,
       source: 'web'
     });
@@ -251,23 +317,24 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans">
-      {/* 7. Minimal Top Menu (ONLY Normal View + Task/Goal/Routine/Event) */}
-      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('exec')}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Normal View</span>
-          </button>
+      {/* 7. Minimal Top Menu: Home Icon (Normal View) on left + 4 quick-add buttons aligned to the right of it */}
+      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-2.5 sticky top-0 z-30 shadow-sm">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('exec')}
+              title="Switch to Normal View"
+              aria-label="Normal View"
+              className="p-2 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white transition-colors shrink-0"
+            >
+              <Home className="w-4 h-4" />
+            </button>
 
-          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={onOpenAddTask}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+              className="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Task</span>
@@ -275,7 +342,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
             <button
               type="button"
               onClick={onOpenAddGoal}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              className="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Goal</span>
@@ -283,7 +350,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
             <button
               type="button"
               onClick={onOpenAddRoutine}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold"
+              className="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Routine</span>
@@ -291,7 +358,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
             <button
               type="button"
               onClick={onOpenAddEvent}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              className="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Event</span>
@@ -302,30 +369,51 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
       {/* Main Single-Page Master Grid */}
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-4">
-        {/* 1. Active Task Card (no caption; timer on right of title; 4 small buttons on 1 line) */}
+        {/* 1. Active Task Card (main task with 4 small buttons + shadow task alongside in light grey) */}
         <section className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-blue-500/70 shadow-md p-4 sm:p-5">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight break-words min-w-0">
-              {currentTask ? currentTask.title : 'No active task'}
+            <h2
+              className={`text-xl sm:text-2xl font-extrabold tracking-tight break-words min-w-0 ${
+                mainTask && isTaskShadow(mainTask)
+                  ? 'text-slate-400 dark:text-slate-400'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {mainTask ? mainTask.title : 'No active task'}
             </h2>
-            {currentTask && (
+            {mainTask && (
               <span className="shrink-0 font-mono text-sm sm:text-base font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-1 rounded-lg">
                 {formatTimer(elapsedSeconds)}
               </span>
             )}
           </div>
 
-          {currentTask && (
+          {/* Simultaneous Shadow Task(s) shown in light grey */}
+          {shadowFocusTasks.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {shadowFocusTasks.map(st => (
+                <div
+                  key={st.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-400 dark:text-slate-400"
+                >
+                  <span className="font-mono text-[10px] uppercase font-semibold">Shadow:</span>
+                  <span className="font-medium truncate max-w-[220px]">{st.title}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {mainTask && (
             <div className="mt-3.5 flex items-center gap-1.5 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => {
                   if (isTimerRunning) {
-                    pauseTaskTimer(currentTask.id);
-                    pauseTaskLeg(currentTask.id);
+                    pauseTaskTimer(mainTask.id);
+                    pauseTaskLeg(mainTask.id);
                   } else {
-                    startTaskTimer(currentTask.id);
-                    startTaskLeg(currentTask.id);
+                    startTaskTimer(mainTask.id);
+                    startTaskLeg(mainTask.id);
                   }
                 }}
                 className={`flex-1 min-w-[70px] flex items-center justify-center space-x-1 px-2 py-1.5 rounded-lg text-white text-[11px] font-bold whitespace-nowrap ${
@@ -338,7 +426,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => returnTaskToQueue(currentTask.id)}
+                onClick={() => returnTaskToQueue(mainTask.id)}
                 className="flex-1 min-w-[70px] flex items-center justify-center space-x-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -347,8 +435,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
               <button
                 type="button"
-                disabled={Boolean(currentTask.isEmptyTimeTask)}
-                onClick={() => returnTaskToInventory(currentTask.id)}
+                disabled={Boolean(mainTask.isEmptyTimeTask)}
+                onClick={() => returnTaskToInventory(mainTask.id)}
                 className="flex-1 min-w-[76px] flex items-center justify-center space-x-1 px-2 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 disabled:opacity-40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold whitespace-nowrap"
               >
                 <Archive className="w-3 h-3" />
@@ -357,7 +445,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => onPromptCompleteTask(currentTask)}
+                onClick={() => onPromptCompleteTask(mainTask)}
                 className="flex-1 min-w-[78px] flex items-center justify-center space-x-1 px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold whitespace-nowrap"
               >
                 <CheckCircle2 className="w-3 h-3" />
@@ -366,14 +454,14 @@ export const MasterView: React.FC<MasterViewProps> = ({
             </div>
           )}
 
-          {/* 2. Clickable Prev (left) & Next (right) buttons just below Active Task */}
+          {/* 2. Clickable Prev (left) & Split Next caption/title buttons (right) */}
           <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
               disabled={!previousTask}
               onClick={() => previousTask && promoteTaskToFocus(previousTask.id)}
               title={previousTask ? `Bring "${previousTask.title}" back to focus` : 'No previous task'}
-              className="inline-flex items-center space-x-1 max-w-[48%] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition-colors"
+              className="inline-flex items-center space-x-1 max-w-[46%] px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-700 dark:text-slate-200 transition-colors"
             >
               <ChevronLeft className="w-3 h-3 shrink-0" />
               <span className="font-mono uppercase text-[10px] text-slate-500 shrink-0">Prev:</span>
@@ -387,20 +475,36 @@ export const MasterView: React.FC<MasterViewProps> = ({
                 type="button"
                 disabled={queuePreviewList.length <= 1}
                 onClick={() => setNextQueuePreviewIdx(prev => (prev + 1) % Math.max(1, queuePreviewList.length))}
-                title={queuePreviewList.length > 1 ? 'Show next task in queue' : 'No more tasks in queue'}
+                title={queuePreviewList.length > 1 ? 'Show next item in queue' : 'No more items in queue'}
                 className="px-2 py-1 font-mono uppercase text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-50 border-r border-blue-200/80 dark:border-blue-800/70 shrink-0 transition-colors"
               >
                 Next{queuePreviewList.length > 1 ? ` (${safePreviewIdx + 1}/${queuePreviewList.length})` : ''}:
               </button>
               <button
                 type="button"
-                disabled={!displayedNextTask}
-                onClick={() => displayedNextTask && promoteTaskToFocus(displayedNextTask.id)}
-                title={displayedNextTask ? `Bring "${displayedNextTask.title}" into focus` : 'No next task in queue'}
+                disabled={!displayedNextItem}
+                onClick={() => {
+                  if (!displayedNextItem) return;
+                  if (displayedNextItem.kind === 'task') {
+                    promoteTaskToFocus(displayedNextItem.task.id);
+                  } else {
+                    completeRoutine(displayedNextItem.routine.id, todayStr);
+                  }
+                }}
+                title={
+                  displayedNextItem
+                    ? displayedNextItem.kind === 'task'
+                      ? `Bring "${displayedNextItem.title}" into focus`
+                      : `Complete routine "${displayedNextItem.title}"`
+                    : 'Queue is empty'
+                }
                 className="inline-flex items-center space-x-1 px-2 py-1 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 min-w-0 transition-colors"
               >
+                {displayedNextItem?.kind === 'routine' && (
+                  <Repeat className="w-3 h-3 text-purple-500 shrink-0" />
+                )}
                 <span className="font-semibold truncate">
-                  {displayedNextTask ? displayedNextTask.title : 'None'}
+                  {displayedNextItem ? displayedNextItem.title : 'None'}
                 </span>
                 <ChevronRight className="w-3 h-3 shrink-0" />
               </button>
@@ -471,7 +575,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
           </button>
         </section>
 
-        {/* 5. Monthly Horizon (Top 3 GOALS clubbed from regular tasks) & 6. Notes Writing Pad */}
+        {/* 5. Monthly Horizon (Top 3 Goals - 3 compact single lines) & 6. Notes box (no caption) */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
             <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-3">
@@ -505,28 +609,19 @@ export const MasterView: React.FC<MasterViewProps> = ({
             onSubmit={handleSaveNote}
             className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-col"
           >
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                Notes Writing Pad
-              </h3>
-              {noteSaved && (
-                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  Saved!
-                </span>
-              )}
-            </div>
             <textarea
               rows={4}
               value={noteText}
               onChange={e => setNoteText(e.target.value)}
               placeholder={
-                currentTask
-                  ? `Write a note for "${currentTask.title}"...`
-                  : 'Write a quick note...'
+                mainTask ? `Write a note for "${mainTask.title}"...` : 'Write a quick note...'
               }
               className="flex-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-2.5 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
             />
-            <div className="mt-2 flex justify-end">
+            <div className="mt-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {noteSaved ? 'Saved!' : ''}
+              </span>
               <button
                 type="submit"
                 disabled={!noteText.trim()}
@@ -612,7 +707,6 @@ export const MasterView: React.FC<MasterViewProps> = ({
               </button>
             </div>
 
-            {/* Goal Selector Bar */}
             {inventoryGroups.length > 0 && (
               <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center gap-1.5">
                 <button

@@ -867,6 +867,63 @@ function deriveSummary(payload) {
     .filter(t => t.status === "inventory")
     .sort((a, b) => a.order - b.order);
 
+  const inventoryGoalSet = new Set(inventoryTasks.map(t => t.goalId || "__general__"));
+  const inventoryTotalHours = (
+    inventoryTasks.reduce((sum, t) => sum + Number(t.estimatedDuration || 0), 0) / 60
+  ).toFixed(1);
+
+  // Events Ended / Due / Next counts
+  const todayEvts = dayEvents.filter(
+    e => !e.isPastSnapshot && isEventForDate(e, todayStr, dayType)
+  );
+  let pastEventsCount = 0;
+  let dueEventsCount = 0;
+  let nextEventsCount = 0;
+  for (const ev of todayEvts) {
+    const startParts = parseTimeParts(ev.time || "09:00", 9, 0);
+    const startMin = startParts.hour * 60 + startParts.minute;
+    const endMin = startMin + Math.max(1, Number(ev.duration || 30));
+    if (endMin < nowMins) pastEventsCount += 1;
+    else if (nowMins >= startMin && nowMins <= endMin) dueEventsCount += 1;
+    else nextEventsCount += 1;
+  }
+
+  // Monthly Horizon: Top 3 Regular Goals (excluding Routines, Events, Shadows, Reminders)
+  const nowObj = new Date();
+  const yr = nowObj.getFullYear();
+  const mo = nowObj.getMonth();
+  const daysInMo = new Date(yr, mo + 1, 0).getDate();
+  const moStr = String(mo + 1).padStart(2, "0");
+  const eligibleMonthlyTasks = liveTasks.filter(t => {
+    if (t.status === "archived" || t.isEmptyTimeTask) return false;
+    if (t.itemType === "routine" || t.itemType === "reminder") return false;
+    if (t.reminder && t.reminder.enabled) return false;
+    const g = t.goalId ? goals.find(item => item.id === t.goalId) : null;
+    if (t.isShadow || (g && g.isShadow)) return false;
+    return true;
+  });
+  const monthlyGoalTotals = new Map();
+  for (let d = 1; d <= daysInMo; d++) {
+    const dStr = `${yr}-${moStr}-${String(d).padStart(2, "0")}`;
+    const dType = resolveDayType(dStr, payload.dayClassifications || {});
+    for (const t of eligibleMonthlyTasks) {
+      if (isTaskSkippedOnDate(t, dStr)) continue;
+      if (!isTaskScheduledOnDate(t, dStr, dType)) continue;
+      const mins = Number(t.estimatedDuration || 0);
+      if (mins <= 0) continue;
+      const key = t.goalId || "__general__";
+      const g = t.goalId ? goals.find(item => item.id === t.goalId) : null;
+      const label = g && g.name ? String(g.name).split("—")[0].trim() : "General";
+      const prev = monthlyGoalTotals.get(key) || { label, minutes: 0, count: 0 };
+      prev.minutes += mins;
+      prev.count += 1;
+      monthlyGoalTotals.set(key, prev);
+    }
+  }
+  const topMonthlyGoals = Array.from(monthlyGoalTotals.values())
+    .sort((a, b) => b.minutes - a.minutes)
+    .slice(0, 3);
+
   const goalNameFor = goalId => {
     const g = goals.find(item => item.id === goalId);
     return g && g.name ? String(g.name).split("—")[0].trim() : "";
@@ -884,6 +941,12 @@ function deriveSummary(payload) {
     queueCount: (currentTask ? 1 : 0) + remainingPending.length,
     todayReminders,
     inventoryTasks,
+    inventoryGoalCount: inventoryGoalSet.size,
+    inventoryTotalHours,
+    pastEventsCount,
+    dueEventsCount,
+    nextEventsCount,
+    topMonthlyGoals,
     goalNameFor
   };
 }
@@ -1397,25 +1460,25 @@ function buildHomeWidget(summary, family, webAppUrl) {
 
   const focusTop = focusCard.addStack();
   focusTop.layoutHorizontally();
-  const focusBadge = focusTop.addText("★ CURRENT FOCUS");
-  focusBadge.font = Font.boldMonospacedSystemFont(9);
-  focusBadge.textColor = cBlue;
-  focusTop.addSpacer();
-  if (summary.currentTask) {
-    const durBadge = focusTop.addText(
-      `${formatTime12h(summary.currentTask.sdt)} · ${summary.currentTask.estimatedDuration}m`
-    );
-    durBadge.font = Font.boldMonospacedSystemFont(9);
-    durBadge.textColor = cWhite;
-  }
-
-  focusCard.addSpacer(2);
-  const focusTitle = focusCard.addText(
+  focusTop.centerAlignContent();
+  const focusTitle = focusTop.addText(
     summary.currentTask ? summary.currentTask.title : "All queued tasks completed!"
   );
   focusTitle.font = Font.boldSystemFont(13);
   focusTitle.textColor = cWhite;
   focusTitle.lineLimit = 1;
+  focusTop.addSpacer();
+  if (summary.currentTask) {
+    const startIso = summary.currentTask.timerStartedAt || summary.currentTask.activeLegStartedAt;
+    const deltaSec = startIso ? Math.max(0, Math.floor((Date.now() - new Date(startIso).getTime()) / 1000)) : 0;
+    const totalSec = Number(summary.currentTask.accumulatedActiveSeconds || 0) + deltaSec;
+    const tm = Math.floor(totalSec / 60);
+    const ts = totalSec % 60;
+    const timerTxt = totalSec > 0 ? `${tm}:${String(ts).padStart(2, "0")}` : `${summary.currentTask.estimatedDuration}m`;
+    const durBadge = focusTop.addText(timerTxt);
+    durBadge.font = Font.boldMonospacedSystemFont(10);
+    durBadge.textColor = cBlue;
+  }
 
   if (summary.currentTask) {
     focusCard.addSpacer(3);
@@ -1455,17 +1518,59 @@ function buildHomeWidget(summary, family, webAppUrl) {
     doneLink.lineLimit = 1;
   }
 
-  // Simultaneous Shadow / Auto-Push Focus items
+  // Master View compact summary strip: Events (Ended | Due | Next) + Inventory (G | T | H)
+  w.addSpacer(4);
+  const evRow = w.addStack();
+  evRow.layoutHorizontally();
+  evRow.centerAlignContent();
+  const evEnded = evRow.addText(`END:${summary.pastEventsCount}`);
+  evEnded.font = Font.boldMonospacedSystemFont(9);
+  evEnded.textColor = cMuted;
+  evRow.addSpacer(8);
+  const evDue = evRow.addText(`DUE:${summary.dueEventsCount}`);
+  evDue.font = Font.boldMonospacedSystemFont(9);
+  evDue.textColor = cAmber;
+  evRow.addSpacer(8);
+  const evNext = evRow.addText(`NEXT:${summary.nextEventsCount}`);
+  evNext.font = Font.boldMonospacedSystemFont(9);
+  evNext.textColor = cGreen;
+  evRow.addSpacer();
+  const invSum = evRow.addText(`${summary.inventoryGoalCount}G·${summary.inventoryTasks.length}T·${summary.inventoryTotalHours}h`);
+  invSum.font = Font.boldMonospacedSystemFont(9);
+  invSum.textColor = cIndigo;
+
+  if (isLarge && Array.isArray(summary.topMonthlyGoals) && summary.topMonthlyGoals.length > 0) {
+    w.addSpacer(4);
+    const mhBox = w.addStack();
+    mhBox.layoutVertically();
+    mhBox.backgroundColor = cCard;
+    mhBox.cornerRadius = 8;
+    mhBox.setPadding(5, 8, 5, 8);
+    summary.topMonthlyGoals.forEach((mg, i) => {
+      const mRow = mhBox.addStack();
+      mRow.layoutHorizontally();
+      const mTitle = mRow.addText(`#${i + 1} ${mg.label}`);
+      mTitle.font = Font.mediumSystemFont(9);
+      mTitle.textColor = cWhite;
+      mTitle.lineLimit = 1;
+      mRow.addSpacer();
+      const mVal = mRow.addText(`${mg.count}  ${(mg.minutes / 60).toFixed(1)}h`);
+      mVal.font = Font.boldMonospacedSystemFont(9);
+      mVal.textColor = cBlue;
+    });
+  }
+
+  // Simultaneous Shadow / Auto-Push Focus items (light grey)
   const simCount = (summary.concurrentFocusTasks ? summary.concurrentFocusTasks.length : 0) + (summary.autoPushedEvents ? summary.autoPushedEvents.length : 0);
   if (simCount > 0) {
     focusCard.addSpacer(2);
     const simParts = [
-      ...(summary.concurrentFocusTasks || []).map(t => `⚡ ${t.title}`),
+      ...(summary.concurrentFocusTasks || []).map(t => `${t.title}`),
       ...(summary.autoPushedEvents || []).map(e => `📅 ${e.title}`)
     ];
     const simTxt = focusCard.addText(simParts.join(" · "));
     simTxt.font = Font.mediumSystemFont(10);
-    simTxt.textColor = new Color("#c4b5fd");
+    simTxt.textColor = new Color("#94a3b8");
     simTxt.lineLimit = 1;
   }
 

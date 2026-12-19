@@ -253,7 +253,7 @@ function closeActiveLeg(task: Task, now: Date): Task {
 
 export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Navigation
-  const [activeTab, setActiveTab] = useState<ActiveTab>('exec');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('master');
   const [viewDropdownSelection, setViewDropdownSelection] = useState<string>('Goals View / execution mode');
 
   // Master Repositories
