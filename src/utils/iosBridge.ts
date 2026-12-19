@@ -71,6 +71,10 @@ export function cancelNativeNotification(id: string) {
   post('cancelNotification', { id });
 }
 
+export function cancelNativeNotificationsByPrefix(prefix: string) {
+  post('cancelNotificationsByPrefix', { prefix });
+}
+
 export function endNativeLiveActivity() {
   post('endLiveActivity');
 }

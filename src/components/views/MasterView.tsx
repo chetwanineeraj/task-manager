@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePlanner } from '../../context/PlannerContext';
 import { DayEvent, Routine, Task } from '../../types';
 import {
@@ -17,6 +17,9 @@ import {
 import {
   isNativeIOSApp,
   syncNativeMasterSnapshot,
+  scheduleNativeNotification,
+  cancelNativeNotification,
+  cancelNativeNotificationsByPrefix,
   endNativeLiveActivity
 } from '../../utils/iosBridge';
 import {
@@ -457,6 +460,120 @@ export const MasterView: React.FC<MasterViewProps> = ({
     returnTaskToInventory,
     onPromptCompleteTask
   ]);
+
+  // Play a short double-chime inside the app when a running task finishes its allocated time
+  const alarmTimeoutRef = useRef<number | null>(null);
+  const playTaskDoneChime = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      [0, 0.25].forEach(offset => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(offset === 0 ? 880 : 1174.66, ctx.currentTime + offset);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.23);
+      });
+    } catch {
+      // Audio playback blocked or unsupported — native notification still fires
+    }
+  };
+
+  // Schedule/cancel native iOS alarm notification (with sound + Start/Stop/Complete actions)
+  // whenever the active task starts, pauses, changes, or updates its duration.
+  useEffect(() => {
+    if (alarmTimeoutRef.current !== null) {
+      window.clearTimeout(alarmTimeoutRef.current);
+      alarmTimeoutRef.current = null;
+    }
+
+    if (!mainTask || !isTimerRunning || !activeStartIso || !mainTask.estimatedDuration || mainTask.estimatedDuration <= 0) {
+      if (isNativeIOSApp()) {
+        cancelNativeNotificationsByPrefix('task-end-');
+      }
+      return;
+    }
+
+    const targetSec = Math.max(1, mainTask.estimatedDuration * 60);
+    const startMs = new Date(activeStartIso).getTime();
+    const elapsedSec = (mainTask.accumulatedActiveSeconds || 0) + Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+    const remainingSec = targetSec - elapsedSec;
+
+    if (remainingSec <= 0) {
+      if (isNativeIOSApp()) {
+        cancelNativeNotification(`task-end-${mainTask.id}`);
+      }
+      return;
+    }
+
+    const fireAtIso = new Date(Date.now() + remainingSec * 1000).toISOString();
+    if (isNativeIOSApp()) {
+      cancelNativeNotificationsByPrefix('task-end-');
+      scheduleNativeNotification({
+        id: `task-end-${mainTask.id}`,
+        title: `⏰ Time's up: ${mainTask.title}`,
+        body: `Allocated ${mainTask.estimatedDuration}m finished — stop or mark complete.`,
+        fireAtIso,
+        taskId: mainTask.id,
+        withTaskActions: true,
+        urgent: true
+      });
+    }
+
+    alarmTimeoutRef.current = window.setTimeout(() => {
+      playTaskDoneChime();
+    }, remainingSec * 1000);
+
+    return () => {
+      if (alarmTimeoutRef.current !== null) {
+        window.clearTimeout(alarmTimeoutRef.current);
+        alarmTimeoutRef.current = null;
+      }
+    };
+  }, [
+    mainTask?.id,
+    mainTask?.title,
+    mainTask?.estimatedDuration,
+    mainTask?.accumulatedActiveSeconds,
+    isTimerRunning,
+    activeStartIso
+  ]);
+
+  // Schedule a SEPARATE native iOS notification for each upcoming event today
+  const upcomingEventsKey = useMemo(
+    () => nextEvents.map(e => `${e.id}:${e.time || ''}:${e.duration || 30}:${e.title}`).join('|'),
+    [nextEvents]
+  );
+
+  useEffect(() => {
+    if (!isNativeIOSApp()) return;
+    cancelNativeNotificationsByPrefix('event-start-');
+
+    const now = new Date();
+    nextEvents.forEach(ev => {
+      const startMin = parseTimeToMinutes(ev.time || '');
+      if (startMin >= 9999) return;
+      const fireDate = new Date(now);
+      fireDate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);
+      if (fireDate.getTime() <= now.getTime() + 1000) return;
+
+      const dur = Math.max(1, ev.duration || 30);
+      scheduleNativeNotification({
+        id: `event-start-${ev.id}-${todayStr}`,
+        title: `📅 Upcoming: ${ev.title}`,
+        body: `Starts at ${formatTime12Hour(ev.time || '09:00')} (${dur}m)`,
+        fireAtIso: fireDate.toISOString(),
+        withTaskActions: false,
+        urgent: true
+      });
+    });
+  }, [upcomingEventsKey, todayStr]);
 
   const modalEvents =
     eventsModal === 'past' ? pastEvents : eventsModal === 'due' ? dueEvents : nextEvents;

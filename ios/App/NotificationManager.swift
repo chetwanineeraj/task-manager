@@ -21,7 +21,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
         let toggleAction = UNNotificationAction(
             identifier: Self.actionToggleTimer,
-            title: "Start / Pause",
+            title: "Start / Stop",
             options: [.foreground]
         )
         let queueAction = UNNotificationAction(
@@ -62,7 +62,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = urgent ? .defaultCritical : .default
+        // NOTE: `.defaultCritical` is silently muted unless the app has Apple's restricted
+        // Critical Alerts entitlement. `.default` + `.timeSensitive` always plays a sound
+        // and breaks through Focus modes on standard/sideloaded builds.
+        content.sound = .default
         if urgent {
             content.interruptionLevel = .timeSensitive
         }
@@ -83,6 +86,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     func cancel(id: String) {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+    }
+
+    func cancelByPrefix(_ prefix: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let ids = requests
+                .map(\.identifier)
+                .filter { $0.hasPrefix(prefix) }
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+        }
     }
 
     func cancelAll() {

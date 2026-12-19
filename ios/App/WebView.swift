@@ -192,6 +192,10 @@ struct TaskManagerWebView: UIViewRepresentable {
                 if let id = (body["payload"] as? [String: Any])?["id"] as? String {
                     NotificationManager.shared.cancel(id: id)
                 }
+            case "cancelNotificationsByPrefix":
+                if let prefix = (body["payload"] as? [String: Any])?["prefix"] as? String {
+                    NotificationManager.shared.cancelByPrefix(prefix)
+                }
             case "cancelAllNotifications":
                 NotificationManager.shared.cancelAll()
             default:

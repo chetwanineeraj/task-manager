@@ -161,14 +161,21 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
     setLocalMsg(`Exported ${eventCount} scheduled item(s) to ${filename}.`);
   };
 
+  const scrollInputIntoView = (e: React.FocusEvent<HTMLInputElement>) => {
+    const el = e.currentTarget;
+    window.setTimeout(() => {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 250);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-      <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden font-sans">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto bg-slate-900/60 backdrop-blur-sm">
+      <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[88dvh] flex flex-col my-2 sm:my-auto overflow-hidden font-sans">
+        <div className="shrink-0 flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
           <div className="flex items-center space-x-2">
             <Cloud className="w-5 h-5 text-blue-600 dark:text-blue-400" />
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                 GitHub Secret Gist Cloud Sync
               </h2>
               <p className="text-[11px] text-slate-500">
@@ -181,7 +188,10 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
           </button>
         </div>
 
-        <div className="p-6 space-y-4 text-xs">
+        <div
+          className="overflow-y-auto overscroll-contain p-4 sm:p-6 pb-24 sm:pb-6 space-y-3 sm:space-y-4 text-xs"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {/* Status */}
           {gistSyncError && (
             <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-start space-x-2">
@@ -206,6 +216,7 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
                 type={showToken ? 'text' : 'password'}
                 value={token}
                 onChange={e => setToken(e.target.value)}
+                onFocus={scrollInputIntoView}
                 placeholder="ghp_... or github_pat_..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 pr-9 text-xs font-mono text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
@@ -223,11 +234,12 @@ export const GistSyncModal: React.FC<GistSyncModalProps> = ({ isOpen, onClose })
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
               Secret Gist ID (leave blank to create a new one)
             </label>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               <input
                 type="text"
                 value={gistId}
                 onChange={e => setGistId(e.target.value)}
+                onFocus={scrollInputIntoView}
                 placeholder="e.g. a1b2c3d4e5f6..."
                 className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-blue-500 focus:outline-none"
               />
