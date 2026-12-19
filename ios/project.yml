@@ -15,7 +15,10 @@ targets:
           - www
           - www/**
           - TaskManager.entitlements
+          - alarm.caf
       - path: Shared
+      - path: App/alarm.caf
+        buildPhase: resources
       - path: App/www
         type: folder
         buildPhase: resources

@@ -207,6 +207,13 @@ struct TaskManagerWebView: UIViewRepresentable {
 
         private func handleSyncSnapshot(_ payload: [String: Any]?) {
             guard let p = payload else { return }
+            let rawGoals = (p["topMonthlyGoals"] as? [[String: Any]]) ?? []
+            let topGoals: [MonthlyGoalSnapshot] = rawGoals.compactMap { g in
+                guard let label = g["label"] as? String else { return nil }
+                let count = (g["count"] as? Int) ?? Int((g["count"] as? Double) ?? 0)
+                let minutes = (g["minutes"] as? Int) ?? Int((g["minutes"] as? Double) ?? 0)
+                return MonthlyGoalSnapshot(label: label, count: count, minutes: minutes)
+            }
             let snapshot = WidgetSnapshot(
                 taskId: p["taskId"] as? String,
                 title: (p["title"] as? String) ?? "All queued tasks completed!",
@@ -224,6 +231,7 @@ struct TaskManagerWebView: UIViewRepresentable {
                 invGoals: (p["invGoals"] as? Int) ?? 0,
                 invTasks: (p["invTasks"] as? Int) ?? 0,
                 invHours: (p["invHours"] as? String) ?? "0.0",
+                topMonthlyGoals: topGoals,
                 updatedAt: Date()
             )
             SharedStore.saveSnapshot(snapshot)
@@ -252,7 +260,9 @@ struct TaskManagerWebView: UIViewRepresentable {
                 fireDate: date,
                 taskId: p["taskId"] as? String,
                 withTaskActions: (p["withTaskActions"] as? Bool) ?? true,
-                urgent: (p["urgent"] as? Bool) ?? false
+                urgent: (p["urgent"] as? Bool) ?? false,
+                alarmSound: (p["alarmSound"] as? Bool) ?? false,
+                categoryOverride: p["category"] as? String
             )
         }
 
@@ -275,7 +285,9 @@ struct TaskManagerWebView: UIViewRepresentable {
                         fireDate: date,
                         taskId: item["taskId"] as? String,
                         withTaskActions: (item["withTaskActions"] as? Bool) ?? true,
-                        urgent: (item["urgent"] as? Bool) ?? false
+                        urgent: (item["urgent"] as? Bool) ?? false,
+                        alarmSound: (item["alarmSound"] as? Bool) ?? false,
+                        categoryOverride: item["category"] as? String
                     )
                 )
             }

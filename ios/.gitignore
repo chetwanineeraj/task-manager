@@ -3,4 +3,5 @@ TaskManager.xcodeproj/
 build/
 Payload/
 App/www/
+App/alarm.caf
 *.ipa

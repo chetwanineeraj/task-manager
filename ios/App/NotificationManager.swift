@@ -4,9 +4,11 @@ import UserNotifications
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
     static let taskCategoryId = "TASK_ACTIVE_CATEGORY"
+    static let warningCategoryId = "TASK_WARNING_CATEGORY"
     static let actionToggleTimer = "ACTION_TOGGLE_TIMER"
     static let actionQueue = "ACTION_RETURN_QUEUE"
     static let actionComplete = "ACTION_COMPLETE"
+    static let actionBreadcrumb = "ACTION_BREADCRUMB"
 
     /// Called when the user taps a notification action button.
     var onAction: ((String, String?) -> Void)?
@@ -41,7 +43,19 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             intentIdentifiers: [],
             options: [.customDismissAction]
         )
-        center.setNotificationCategories([category])
+
+        let breadcrumbAction = UNNotificationAction(
+            identifier: Self.actionBreadcrumb,
+            title: "📝 Add Breadcrumb Note",
+            options: [.foreground]
+        )
+        let warningCategory = UNNotificationCategory(
+            identifier: Self.warningCategoryId,
+            actions: [breadcrumbAction, completeAction],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        center.setNotificationCategories([category, warningCategory])
     }
 
     func requestPermission(completion: ((Bool) -> Void)? = nil) {
@@ -58,6 +72,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         let taskId: String?
         let withTaskActions: Bool
         let urgent: Bool
+        let alarmSound: Bool
+        let categoryOverride: String?
     }
 
     private let syncQueue = DispatchQueue(label: "com.goalplanner.taskmanager.notifications")
@@ -66,11 +82,17 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.body = item.body
-        // Use `.default` sound + `.active` interruption level so sound & banners work
-        // reliably on all free/sideloaded builds without restricted entitlements.
-        content.sound = .default
+        // Use our bundled 26s repeating `alarm.caf` for task-end hard stops,
+        // and standard `.default` sound for gentle warnings and upcoming events.
+        if item.alarmSound {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName("alarm.caf"))
+        } else {
+            content.sound = .default
+        }
         content.interruptionLevel = .active
-        if item.withTaskActions {
+        if let cat = item.categoryOverride, !cat.isEmpty {
+            content.categoryIdentifier = cat
+        } else if item.withTaskActions {
             content.categoryIdentifier = Self.taskCategoryId
         }
         if let taskId = item.taskId {
@@ -89,7 +111,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         fireDate: Date,
         taskId: String?,
         withTaskActions: Bool,
-        urgent: Bool
+        urgent: Bool,
+        alarmSound: Bool = false,
+        categoryOverride: String? = nil
     ) {
         let item = NotificationItem(
             id: id,
@@ -98,7 +122,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             fireDate: fireDate,
             taskId: taskId,
             withTaskActions: withTaskActions,
-            urgent: urgent
+            urgent: urgent,
+            alarmSound: alarmSound,
+            categoryOverride: categoryOverride
         )
         let center = UNUserNotificationCenter.current()
         let request = makeRequest(from: item)
@@ -171,6 +197,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             mappedAction = "return_queue"
         case Self.actionComplete:
             mappedAction = "complete"
+        case Self.actionBreadcrumb:
+            mappedAction = "quick_note"
         default:
             mappedAction = nil
         }

@@ -36,6 +36,7 @@ import {
   Repeat,
   RotateCcw,
   Send,
+  Sparkles,
   X
 } from 'lucide-react';
 
@@ -90,6 +91,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [noteText, setNoteText] = useState('');
   const [noteSaved, setNoteSaved] = useState(false);
+  const [pickerToast, setPickerToast] = useState<string | null>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [eventsModal, setEventsModal] = useState<EventsModalMode>(null);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
@@ -400,7 +403,12 @@ export const MasterView: React.FC<MasterViewProps> = ({
       nextEvents: nextEvents.length,
       invGoals: inventoryGoalCount,
       invTasks: inventoryTasks.length,
-      invHours: inventoryTotalHours
+      invHours: inventoryTotalHours,
+      topMonthlyGoals: topMonthlyGoals.map(g => ({
+        label: g.label,
+        count: g.taskCount,
+        minutes: g.minutes
+      }))
     });
   }, [
     mainTask?.id,
@@ -420,6 +428,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     inventoryGoalCount,
     inventoryTasks.length,
     inventoryTotalHours,
+    topMonthlyGoals,
     goals
   ]);
 
@@ -444,6 +453,11 @@ export const MasterView: React.FC<MasterViewProps> = ({
         returnTaskToInventory(targetTask.id);
       } else if (action === 'complete' && targetTask) {
         onPromptCompleteTask(targetTask);
+      } else if (action === 'quick_note' || action === 'add_note') {
+        window.setTimeout(() => {
+          noteInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          noteInputRef.current?.focus();
+        }, 120);
       }
     };
     return () => {
@@ -514,7 +528,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
 
     const fireAtIso = new Date(Date.now() + remainingSec * 1000).toISOString();
     if (isNativeIOSApp()) {
-      replaceNativeNotificationsByPrefix('task-end-', [
+      const items = [
         {
           id: `task-end-${mainTask.id}`,
           title: `⏰ Time's up: ${mainTask.title}`,
@@ -522,9 +536,27 @@ export const MasterView: React.FC<MasterViewProps> = ({
           fireAtIso,
           taskId: mainTask.id,
           withTaskActions: true,
-          urgent: true
+          urgent: true,
+          alarmSound: true
         }
-      ]);
+      ];
+
+      // 5-Minute "Wrap-Up + Breadcrumb" Warning (gentle default sound + note shortcut)
+      if (remainingSec > 300) {
+        items.push({
+          id: `task-end-warn-${mainTask.id}`,
+          title: `📝 5 min left: ${mainTask.title}`,
+          body: 'Wrap up and jot a 1-line "where I stopped" breadcrumb note.',
+          fireAtIso: new Date(Date.now() + (remainingSec - 300) * 1000).toISOString(),
+          taskId: mainTask.id,
+          withTaskActions: false,
+          urgent: false,
+          alarmSound: false,
+          category: 'TASK_WARNING_CATEGORY'
+        } as typeof items[number]);
+      }
+
+      replaceNativeNotificationsByPrefix('task-end-', items);
     }
 
     alarmTimeoutRef.current = window.setTimeout(() => {
@@ -587,12 +619,76 @@ export const MasterView: React.FC<MasterViewProps> = ({
       ? `Events Due Now (${dueEvents.length})`
       : `Events Next (${nextEvents.length})`;
 
+  // Decision-Zero Next Task Picker:
+  // Picks the single best task using free minutes before the next event + monthly goal allocation pressure
+  const handleDecisionZeroPick = () => {
+    const queueCandidates = [upNextTask, ...nextInQueue].filter(
+      (t): t is Task => Boolean(t && t.id !== mainTask?.id && !t.isPastSnapshot && t.status !== 'completed')
+    );
+    const candidates = queueCandidates.length > 0 ? queueCandidates : inventoryTasks.filter(t => !t.isPastSnapshot && t.status !== 'completed');
+    if (candidates.length === 0) {
+      setPickerToast('No queued or inventory tasks left to pick!');
+      window.setTimeout(() => setPickerToast(null), 2800);
+      return;
+    }
+
+    // Free minutes until the next upcoming event today
+    let freeMinutes: number | null = null;
+    let nextEventTitle: string | null = null;
+    const soonestEv = nextEvents
+      .map(ev => ({ ev, startMin: parseTimeToMinutes(ev.time || '') }))
+      .filter(x => x.startMin < 9999 && x.startMin > nowMinutes)
+      .sort((a, b) => a.startMin - b.startMin)[0];
+    if (soonestEv) {
+      freeMinutes = soonestEv.startMin - nowMinutes;
+      nextEventTitle = soonestEv.ev.title;
+    }
+
+    // Score each candidate
+    const goalMinMap = new Map<string, number>();
+    topMonthlyGoals.forEach(g => goalMinMap.set(g.key, g.minutes));
+
+    const scored = candidates.map((task, idx) => {
+      let score = 0;
+      const dur = Math.max(5, task.estimatedDuration || 30);
+      if (freeMinutes !== null) {
+        if (dur <= freeMinutes) {
+          score += 50;
+          // Prefer snug fits without wasting too much gap
+          score += Math.max(0, 20 - Math.abs(freeMinutes - dur) / 5);
+        } else {
+          score -= 25;
+        }
+      }
+      const gKey = task.goalId || '__general__';
+      const gMins = goalMinMap.get(gKey) || 0;
+      score += Math.min(30, gMins / 30);
+      if (task.goalId) score += 10;
+      // Gentle bias toward queue order
+      score += Math.max(0, 10 - idx);
+      return { task, score, dur };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    const best = scored[0].task;
+    promoteTaskToFocus(best.id);
+
+    const reason =
+      freeMinutes !== null && (best.estimatedDuration || 30) <= freeMinutes
+        ? `fits ${freeMinutes}m before "${nextEventTitle}"`
+        : freeMinutes !== null
+        ? `top priority (${freeMinutes}m until "${nextEventTitle}")`
+        : `top monthly goal pick (${best.estimatedDuration || 30}m)`;
+    setPickerToast(`⚡ Focused "${best.title}" — ${reason}`);
+    window.setTimeout(() => setPickerToast(null), 3800);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans">
-      {/* 7. Minimal Top Menu: Home Icon (Normal View) on left + 4 quick-add buttons aligned to the right of it */}
+      {/* 7. Minimal Top Menu: Home Icon (Normal View) on left + 4 quick-add buttons + Decision-Zero picker on right */}
       <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-2.5 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('exec')}
@@ -636,7 +732,30 @@ export const MasterView: React.FC<MasterViewProps> = ({
               <span>Event</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={handleDecisionZeroPick}
+            title="Decision-Zero: pick the best next task right now"
+            aria-label="Decision-Zero Next Task Picker"
+            className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 shadow-sm transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Pick</span>
+          </button>
         </div>
+        {pickerToast && (
+          <div className="max-w-5xl mx-auto mt-2 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-[11px] font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+            <span className="truncate">{pickerToast}</span>
+            <button
+              type="button"
+              onClick={() => setPickerToast(null)}
+              className="text-amber-700 dark:text-amber-300 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Main Single-Page Master Grid */}
@@ -899,6 +1018,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
             className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-col"
           >
             <textarea
+              ref={noteInputRef}
               rows={4}
               value={noteText}
               onChange={e => setNoteText(e.target.value)}

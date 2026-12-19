@@ -40,6 +40,18 @@ public struct TaskActivityAttributes: ActivityAttributes {
 }
 #endif
 
+public struct MonthlyGoalSnapshot: Codable, Hashable {
+    public var label: String
+    public var count: Int
+    public var minutes: Int
+
+    public init(label: String, count: Int, minutes: Int) {
+        self.label = label
+        self.count = count
+        self.minutes = minutes
+    }
+}
+
 public struct WidgetSnapshot: Codable {
     public var taskId: String?
     public var title: String
@@ -57,6 +69,7 @@ public struct WidgetSnapshot: Codable {
     public var invGoals: Int
     public var invTasks: Int
     public var invHours: String
+    public var topMonthlyGoals: [MonthlyGoalSnapshot]
     public var updatedAt: Date
 
     public init(
@@ -76,6 +89,7 @@ public struct WidgetSnapshot: Codable {
         invGoals: Int = 0,
         invTasks: Int = 0,
         invHours: String = "0.0",
+        topMonthlyGoals: [MonthlyGoalSnapshot] = [],
         updatedAt: Date = Date()
     ) {
         self.taskId = taskId
@@ -94,7 +108,30 @@ public struct WidgetSnapshot: Codable {
         self.invGoals = invGoals
         self.invTasks = invTasks
         self.invHours = invHours
+        self.topMonthlyGoals = topMonthlyGoals
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
+        self.title = (try c.decodeIfPresent(String.self, forKey: .title)) ?? "All queued tasks completed!"
+        self.shadowTitle = try c.decodeIfPresent(String.self, forKey: .shadowTitle)
+        self.goalName = try c.decodeIfPresent(String.self, forKey: .goalName)
+        self.isRunning = (try c.decodeIfPresent(Bool.self, forKey: .isRunning)) ?? false
+        self.timerStartedAtIso = try c.decodeIfPresent(String.self, forKey: .timerStartedAtIso)
+        self.accumulatedSeconds = (try c.decodeIfPresent(Int.self, forKey: .accumulatedSeconds)) ?? 0
+        self.estimatedMinutes = (try c.decodeIfPresent(Int.self, forKey: .estimatedMinutes)) ?? 0
+        self.prevTitle = try c.decodeIfPresent(String.self, forKey: .prevTitle)
+        self.nextTitle = try c.decodeIfPresent(String.self, forKey: .nextTitle)
+        self.endedEvents = (try c.decodeIfPresent(Int.self, forKey: .endedEvents)) ?? 0
+        self.dueEvents = (try c.decodeIfPresent(Int.self, forKey: .dueEvents)) ?? 0
+        self.nextEvents = (try c.decodeIfPresent(Int.self, forKey: .nextEvents)) ?? 0
+        self.invGoals = (try c.decodeIfPresent(Int.self, forKey: .invGoals)) ?? 0
+        self.invTasks = (try c.decodeIfPresent(Int.self, forKey: .invTasks)) ?? 0
+        self.invHours = (try c.decodeIfPresent(String.self, forKey: .invHours)) ?? "0.0"
+        self.topMonthlyGoals = (try c.decodeIfPresent([MonthlyGoalSnapshot].self, forKey: .topMonthlyGoals)) ?? []
+        self.updatedAt = (try c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date()
     }
 
     public var timerStartedAtDate: Date? {

@@ -1,6 +1,12 @@
 // Lightweight bridge for the standalone iOS wrapper (WKWebView).
 // Completely safe no-op on normal desktop/mobile browsers.
 
+export interface NativeMonthlyGoalItem {
+  label: string;
+  count: number;
+  minutes: number;
+}
+
 export interface NativeMasterSnapshot {
   taskId: string | null;
   title: string;
@@ -18,6 +24,7 @@ export interface NativeMasterSnapshot {
   invGoals: number;
   invTasks: number;
   invHours: string;
+  topMonthlyGoals?: NativeMonthlyGoalItem[];
 }
 
 export interface NativeScheduleNotificationPayload {
@@ -28,6 +35,8 @@ export interface NativeScheduleNotificationPayload {
   taskId?: string | null;
   withTaskActions?: boolean;
   urgent?: boolean;
+  alarmSound?: boolean;
+  category?: string | null;
 }
 
 interface WebKitBridge {
