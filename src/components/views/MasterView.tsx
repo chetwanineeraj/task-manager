@@ -50,6 +50,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     currentTask,
     previousTask,
     upNextTask,
+    nextInQueue,
     tasks,
     goals,
     dayEvents,
@@ -73,6 +74,18 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [eventsModal, setEventsModal] = useState<EventsModalMode>(null);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
+  const [nextQueuePreviewIdx, setNextQueuePreviewIdx] = useState<number>(0);
+
+  const queuePreviewList = useMemo(
+    () => [upNextTask, ...nextInQueue].filter((t): t is Task => Boolean(t)),
+    [upNextTask, nextInQueue]
+  );
+  const safePreviewIdx = queuePreviewList.length > 0 ? nextQueuePreviewIdx % queuePreviewList.length : 0;
+  const displayedNextTask = queuePreviewList[safePreviewIdx] || null;
+
+  useEffect(() => {
+    setNextQueuePreviewIdx(0);
+  }, [currentTask?.id]);
 
   // Tick every second when timer is running, else every 30s to keep event buckets fresh
   const isTimerRunning = Boolean(currentTask?.timerStartedAt || currentTask?.activeLegStartedAt);
@@ -369,19 +382,29 @@ export const MasterView: React.FC<MasterViewProps> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              disabled={!upNextTask}
-              onClick={() => upNextTask && promoteTaskToFocus(upNextTask.id)}
-              title={upNextTask ? `Bring "${upNextTask.title}" into focus` : 'No next task in queue'}
-              className="inline-flex items-center space-x-1 max-w-[48%] px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 disabled:opacity-40 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/70 transition-colors"
-            >
-              <span className="font-mono uppercase text-[10px] opacity-80 shrink-0">Next:</span>
-              <span className="font-semibold truncate">
-                {upNextTask ? upNextTask.title : 'None'}
-              </span>
-              <ChevronRight className="w-3 h-3 shrink-0" />
-            </button>
+            <div className="inline-flex items-center max-w-[52%] rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/70 overflow-hidden">
+              <button
+                type="button"
+                disabled={queuePreviewList.length <= 1}
+                onClick={() => setNextQueuePreviewIdx(prev => (prev + 1) % Math.max(1, queuePreviewList.length))}
+                title={queuePreviewList.length > 1 ? 'Show next task in queue' : 'No more tasks in queue'}
+                className="px-2 py-1 font-mono uppercase text-[10px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-50 border-r border-blue-200/80 dark:border-blue-800/70 shrink-0 transition-colors"
+              >
+                Next{queuePreviewList.length > 1 ? ` (${safePreviewIdx + 1}/${queuePreviewList.length})` : ''}:
+              </button>
+              <button
+                type="button"
+                disabled={!displayedNextTask}
+                onClick={() => displayedNextTask && promoteTaskToFocus(displayedNextTask.id)}
+                title={displayedNextTask ? `Bring "${displayedNextTask.title}" into focus` : 'No next task in queue'}
+                className="inline-flex items-center space-x-1 px-2 py-1 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 min-w-0 transition-colors"
+              >
+                <span className="font-semibold truncate">
+                  {displayedNextTask ? displayedNextTask.title : 'None'}
+                </span>
+                <ChevronRight className="w-3 h-3 shrink-0" />
+              </button>
+            </div>
           </div>
         </section>
 
@@ -457,22 +480,20 @@ export const MasterView: React.FC<MasterViewProps> = ({
             {topMonthlyGoals.length === 0 ? (
               <p className="text-xs text-slate-400 italic">No qualifying regular goal tasks this month.</p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {topMonthlyGoals.map((g, idx) => (
                   <div
                     key={g.key}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700"
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                        #{idx + 1} {g.label}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-500">
-                        {g.taskCount} scheduled occurrence(s)
-                      </div>
-                    </div>
-                    <span className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400 shrink-0">
-                      {(g.minutes / 60).toFixed(1)}h
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      #{idx + 1} {g.label}
+                    </span>
+                    <span className="text-xs font-mono shrink-0 flex items-center gap-2">
+                      <span className="text-slate-500 font-semibold">{g.taskCount}</span>
+                      <span className="font-bold text-blue-600 dark:text-blue-400">
+                        {(g.minutes / 60).toFixed(1)}h
+                      </span>
                     </span>
                   </div>
                 ))}
