@@ -135,6 +135,7 @@ interface PlannerContextType {
   addDayEvent: (event: Omit<DayEvent, 'id'>) => DayEvent;
   updateDayEvent: (id: string, updates: Partial<DayEvent>) => void;
   deleteDayEvent: (id: string) => void;
+  toggleDayEventComplete: (id: string, targetDateStr?: string) => void;
 
   // Day Classification & Calendar Build
   setDayClassification: (dates: string[], type: DayType) => void;
@@ -1833,6 +1834,21 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setDayEvents(prev => prev.filter(e => e.id !== id));
   };
 
+  const toggleDayEventComplete = (id: string, targetDateStr?: string) => {
+    const dateStr = targetDateStr || getTodayDateStr();
+    setDayEvents(prev =>
+      prev.map(e => {
+        if (e.id !== id) return e;
+        const existing = e.completedDates || [];
+        const hasDate = existing.includes(dateStr);
+        const completedDates = hasDate
+          ? existing.filter(d => d !== dateStr)
+          : [...existing, dateStr];
+        return { ...e, completedDates };
+      })
+    );
+  };
+
   // Calendar Day-Type Labeling (FR-6)
   const setDayClassification = (dates: string[], type: DayType) => {
     setDayClassifications(prev => {
@@ -2347,6 +2363,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addDayEvent,
         updateDayEvent,
         deleteDayEvent,
+        toggleDayEventComplete,
         setDayClassification,
         executeRollover,
         lastRolloverResult,

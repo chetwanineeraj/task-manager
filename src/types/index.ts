@@ -142,6 +142,7 @@ export interface DayEvent extends EffectiveRange {
   repeat?: EventRecurrence; // Daily, Weekly, Monthly, Yearly, None
   isShadow?: boolean;
   autoPush?: boolean;
+  completedDates?: string[];
   twoWaySyncToken?: string;
   isExternal?: boolean;
 }
