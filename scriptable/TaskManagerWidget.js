@@ -1253,6 +1253,44 @@ async function promoteTaskToFocusInGist(token, gistId, taskId) {
   return { promotedTask: promotedEntry || target, payload: updatedPayload };
 }
 
+async function toggleTimerInGist(token, gistId, taskId) {
+  const payload = await fetchPlannerData(token, gistId);
+  const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+  const nowIso = new Date().toISOString();
+  let toggledTask = null;
+  let runningNow = false;
+  const updatedTasks = tasks.map(t => {
+    if (String(t.id) !== String(taskId) || t.isPastSnapshot) return t;
+    toggledTask = t;
+    if (t.timerStartedAt || t.activeLegStartedAt) {
+      const startIso = t.timerStartedAt || t.activeLegStartedAt;
+      const startMs = new Date(startIso).getTime();
+      const deltaSec = !isNaN(startMs) ? Math.max(0, Math.floor((Date.now() - startMs) / 1000)) : 0;
+      const accum = Number(t.accumulatedActiveSeconds || 0) + deltaSec;
+      runningNow = false;
+      return {
+        ...t,
+        accumulatedActiveSeconds: accum,
+        timerStartedAt: undefined,
+        activeLegStartedAt: undefined,
+        lastUpdated: nowIso
+      };
+    } else {
+      runningNow = true;
+      return {
+        ...t,
+        startedAt: t.startedAt || nowIso,
+        timerStartedAt: nowIso,
+        activeLegStartedAt: nowIso,
+        lastUpdated: nowIso
+      };
+    }
+  });
+  const updatedPayload = { ...payload, updatedAt: nowIso, tasks: updatedTasks };
+  await savePlannerData(token, gistId, updatedPayload);
+  return { toggledTask, runningNow, payload: updatedPayload };
+}
+
 async function scheduleTaskEndNotification(task) {
   const mins = Math.max(1, Number(task.estimatedDuration || (task.reminder && task.reminder.durationMinutes) || 15));
   const triggerDate = new Date(Date.now() + mins * 60000);
@@ -1363,28 +1401,20 @@ function buildHomeWidget(summary, family, webAppUrl) {
   const cCard = new Color("#1e293b", 0.9);
   const cFocusCard = new Color("#1d4ed8", 0.28);
 
-  // Header
-  const header = w.addStack();
-  header.layoutHorizontally();
-  header.centerAlignContent();
-  const appLbl = header.addText("GOAL PLANNER");
-  appLbl.font = Font.boldMonospacedSystemFont(10);
-  appLbl.textColor = cBlue;
-  header.addSpacer();
-  if (family !== "small") {
-    const noteLink = header.addText("📝 Note");
-    noteLink.font = Font.boldMonospacedSystemFont(9);
-    noteLink.textColor = cAmber;
-    noteLink.url = buildActionRunUrl("add_note");
-    header.addSpacer(8);
-  }
-  const countLbl = header.addText(`Q:${summary.queueCount} • INV:${summary.inventoryTasks.length}`);
-  countLbl.font = Font.semiboldMonospacedSystemFont(10);
-  countLbl.textColor = cMuted;
-
-  w.addSpacer(6);
-
   if (family === "small") {
+    const header = w.addStack();
+    header.layoutHorizontally();
+    header.centerAlignContent();
+    const appLbl = header.addText("GOAL PLANNER");
+    appLbl.font = Font.boldMonospacedSystemFont(10);
+    appLbl.textColor = cBlue;
+    header.addSpacer();
+    const countLbl = header.addText(`Q:${summary.queueCount} • INV:${summary.inventoryTasks.length}`);
+    countLbl.font = Font.semiboldMonospacedSystemFont(10);
+    countLbl.textColor = cMuted;
+
+    w.addSpacer(6);
+
     w.url = URLScheme.forRunningScript();
     const prevTxt = w.addText(`⏮ ${summary.previousTask ? summary.previousTask.title : "None"}`);
     prevTxt.font = Font.systemFont(10);
@@ -1432,334 +1462,221 @@ function buildHomeWidget(summary, family, webAppUrl) {
     return w;
   }
 
-  // Medium or Large
+  // Medium or Large — Mirror of the web Master View
   const isLarge = family === "large" || family === "extraLarge";
+  const mainTask = summary.currentTask || null;
+  const nextTask = summary.upNextTask || (Array.isArray(summary.queueTasks) && summary.queueTasks.length > 0 ? summary.queueTasks[0] : null);
+  const simItems = [
+    ...(summary.concurrentFocusTasks || []).map(t => `${t.title}`),
+    ...(summary.autoPushedEvents || []).map(e => `📅 ${e.title}`)
+  ];
 
-  // Previous Task Row
-  const prevRow = w.addStack();
-  prevRow.layoutHorizontally();
-  prevRow.centerAlignContent();
-  const prevTag = prevRow.addText("⏮ PREV ");
-  prevTag.font = Font.boldMonospacedSystemFont(9);
-  prevTag.textColor = cMuted;
-  const prevVal = prevRow.addText(summary.previousTask ? summary.previousTask.title : "None yet");
-  prevVal.font = Font.mediumSystemFont(11);
-  prevVal.textColor = new Color("#cbd5e1");
-  prevVal.lineLimit = 1;
+  // Tighter padding on Medium so all Master View rows fit cleanly
+  if (!isLarge) {
+    w.setPadding(10, 12, 10, 12);
+  }
 
-  w.addSpacer(4);
-
-  // Current Focus Card
+  // 1. Active Task Card (no caption; title + wall-clock timer, shadow row, 4 buttons, Prev/Next)
   const focusCard = w.addStack();
   focusCard.layoutVertically();
   focusCard.backgroundColor = cFocusCard;
-  focusCard.borderColor = new Color("#38bdf8", 0.5);
+  focusCard.borderColor = new Color("#38bdf8", 0.45);
   focusCard.borderWidth = 1;
   focusCard.cornerRadius = 10;
-  focusCard.setPadding(6, 9, 6, 9);
+  focusCard.setPadding(isLarge ? 10 : 7, 10, isLarge ? 10 : 7, 10);
 
+  // Title (left) + live wall-clock elapsed timer (right)
   const focusTop = focusCard.addStack();
   focusTop.layoutHorizontally();
   focusTop.centerAlignContent();
   const focusTitle = focusTop.addText(
-    summary.currentTask ? summary.currentTask.title : "All queued tasks completed!"
+    mainTask ? mainTask.title : "All queued tasks completed!"
   );
-  focusTitle.font = Font.boldSystemFont(13);
+  focusTitle.font = Font.boldSystemFont(isLarge ? 14 : 13);
   focusTitle.textColor = cWhite;
   focusTitle.lineLimit = 1;
-  focusTop.addSpacer();
-  if (summary.currentTask) {
-    const startIso = summary.currentTask.timerStartedAt || summary.currentTask.activeLegStartedAt;
+  focusTitle.minimumScaleFactor = 0.85;
+  focusTop.addSpacer(6);
+  if (mainTask) {
+    const startIso = mainTask.timerStartedAt || mainTask.activeLegStartedAt;
+    const isRunning = Boolean(mainTask.timerStartedAt);
     const deltaSec = startIso ? Math.max(0, Math.floor((Date.now() - new Date(startIso).getTime()) / 1000)) : 0;
-    const totalSec = Number(summary.currentTask.accumulatedActiveSeconds || 0) + deltaSec;
+    const totalSec = Number(mainTask.accumulatedActiveSeconds || 0) + deltaSec;
     const tm = Math.floor(totalSec / 60);
     const ts = totalSec % 60;
-    const timerTxt = totalSec > 0 ? `${tm}:${String(ts).padStart(2, "0")}` : `${summary.currentTask.estimatedDuration}m`;
+    const timerTxt = totalSec > 0 ? `${tm}:${String(ts).padStart(2, "0")}` : `${mainTask.estimatedDuration}m`;
     const durBadge = focusTop.addText(timerTxt);
-    durBadge.font = Font.boldMonospacedSystemFont(10);
-    durBadge.textColor = cBlue;
+    durBadge.font = Font.boldMonospacedSystemFont(isLarge ? 12 : 11);
+    durBadge.textColor = isRunning ? cAmber : cBlue;
+    durBadge.lineLimit = 1;
   }
 
-  if (summary.currentTask) {
-    focusCard.addSpacer(3);
-    const metaRow = focusCard.addStack();
-    metaRow.layoutHorizontally();
-    metaRow.centerAlignContent();
-    const gName = summary.currentTask.goalId ? summary.goalNameFor(summary.currentTask.goalId) : "";
-    if (gName) {
-      const gTxt = metaRow.addText(gName);
-      gTxt.font = Font.mediumSystemFont(10);
-      gTxt.textColor = cIndigo;
-      gTxt.lineLimit = 1;
-      gTxt.minimumScaleFactor = 0.8;
-    }
-    metaRow.addSpacer();
-
-    const timerBtn = metaRow.addStack();
-    timerBtn.backgroundColor = new Color("#78350f", 0.75);
-    timerBtn.cornerRadius = 5;
-    timerBtn.setPadding(2, 6, 2, 6);
-    timerBtn.url = buildActionRunUrl("start_timer", summary.currentTask.id, family);
-    const timerLink = timerBtn.addText("⏱ Timer");
-    timerLink.font = Font.boldMonospacedSystemFont(9);
-    timerLink.textColor = cAmber;
-    timerLink.lineLimit = 1;
-
-    metaRow.addSpacer(6);
-
-    const doneBtn = metaRow.addStack();
-    doneBtn.backgroundColor = new Color("#14532d", 0.85);
-    doneBtn.cornerRadius = 5;
-    doneBtn.setPadding(2, 6, 2, 6);
-    doneBtn.url = buildActionRunUrl("complete", summary.currentTask.id, family);
-    const doneLink = doneBtn.addText(isLarge ? "✓ Complete" : "✓ Done");
-    doneLink.font = Font.boldMonospacedSystemFont(9);
-    doneLink.textColor = cGreen;
-    doneLink.lineLimit = 1;
+  // Simultaneous shadow task(s) / active event(s) in muted light grey
+  if (simItems.length > 0) {
+    focusCard.addSpacer(2);
+    const simTxt = focusCard.addText(simItems.join(" · "));
+    simTxt.font = Font.mediumSystemFont(10);
+    simTxt.textColor = cMuted;
+    simTxt.lineLimit = 1;
   }
 
-  // Master View compact summary strip: Events (Ended | Due | Next) + Inventory (G | T | H)
-  w.addSpacer(4);
+  // 4 small action buttons on ONE line targeting mainTask
+  if (mainTask) {
+    focusCard.addSpacer(isLarge ? 7 : 5);
+    const btnRow = focusCard.addStack();
+    btnRow.layoutHorizontally();
+    btnRow.centerAlignContent();
+    btnRow.spacing = 5;
+
+    const isRunning = Boolean(mainTask.timerStartedAt);
+    const addActionPill = (label, action, bgHex, textColor) => {
+      const pill = btnRow.addStack();
+      pill.backgroundColor = new Color(bgHex, 0.92);
+      pill.cornerRadius = 6;
+      pill.setPadding(isLarge ? 5 : 4, 6, isLarge ? 5 : 4, 6);
+      pill.centerAlignContent();
+      pill.url = buildActionRunUrl(action, mainTask.id, family);
+      const t = pill.addText(label);
+      t.font = Font.boldSystemFont(9);
+      t.textColor = textColor;
+      t.lineLimit = 1;
+      t.minimumScaleFactor = 0.8;
+    };
+
+    addActionPill(isRunning ? "⏸ Pause" : "▶ Start", "toggle_timer", isRunning ? "#78350f" : "#1e3a8a", isRunning ? cAmber : cBlue);
+    addActionPill("↩ Queue", "return_queue", "#334155", cWhite);
+    addActionPill("📦 Inv", "return_inv", "#312e81", cIndigo);
+    addActionPill("✓ Done", "complete", "#14532d", cGreen);
+    btnRow.addSpacer();
+  }
+
+  // Prev (left) & Next (right) small text row directly below the buttons
+  focusCard.addSpacer(isLarge ? 6 : 4);
+  const pnRow = focusCard.addStack();
+  pnRow.layoutHorizontally();
+  pnRow.centerAlignContent();
+
+  const prevTxt = pnRow.addText(
+    `Prev: ${summary.previousTask ? summary.previousTask.title : "—"}`
+  );
+  prevTxt.font = Font.systemFont(9);
+  prevTxt.textColor = cMuted;
+  prevTxt.lineLimit = 1;
+  prevTxt.minimumScaleFactor = 0.85;
+
+  pnRow.addSpacer(8);
+
+  const nextWrap = pnRow.addStack();
+  nextWrap.layoutHorizontally();
+  nextWrap.centerAlignContent();
+  if (nextTask) {
+    nextWrap.url = buildActionRunUrl("focus", nextTask.id, family);
+  }
+  const nextTxt = nextWrap.addText(
+    `Next: ${nextTask ? nextTask.title : "—"}`
+  );
+  nextTxt.font = Font.mediumSystemFont(9);
+  nextTxt.textColor = nextTask ? cBlue : cMuted;
+  nextTxt.lineLimit = 1;
+  nextTxt.minimumScaleFactor = 0.85;
+
+  // 2. Events Row (1 line, 3 compact boxes: ENDED | DUE | NEXT)
+  w.addSpacer(isLarge ? 8 : 6);
   const evRow = w.addStack();
   evRow.layoutHorizontally();
-  evRow.centerAlignContent();
-  const evEnded = evRow.addText(`END:${summary.pastEventsCount}`);
-  evEnded.font = Font.boldMonospacedSystemFont(9);
-  evEnded.textColor = cMuted;
-  evRow.addSpacer(8);
-  const evDue = evRow.addText(`DUE:${summary.dueEventsCount}`);
-  evDue.font = Font.boldMonospacedSystemFont(9);
-  evDue.textColor = cAmber;
-  evRow.addSpacer(8);
-  const evNext = evRow.addText(`NEXT:${summary.nextEventsCount}`);
-  evNext.font = Font.boldMonospacedSystemFont(9);
-  evNext.textColor = cGreen;
-  evRow.addSpacer();
-  const invSum = evRow.addText(`${summary.inventoryGoalCount}G·${summary.inventoryTasks.length}T·${summary.inventoryTotalHours}h`);
-  invSum.font = Font.boldMonospacedSystemFont(9);
-  invSum.textColor = cIndigo;
+  evRow.spacing = 6;
 
-  if (isLarge && Array.isArray(summary.topMonthlyGoals) && summary.topMonthlyGoals.length > 0) {
-    w.addSpacer(4);
+  const addEvBox = (label, count, color) => {
+    const box = evRow.addStack();
+    box.layoutHorizontally();
+    box.centerAlignContent();
+    box.backgroundColor = cCard;
+    box.cornerRadius = 7;
+    box.setPadding(isLarge ? 6 : 4, 8, isLarge ? 6 : 4, 8);
+    const lbl = box.addText(label);
+    lbl.font = Font.boldMonospacedSystemFont(8);
+    lbl.textColor = cMuted;
+    lbl.lineLimit = 1;
+    box.addSpacer();
+    const val = box.addText(String(count));
+    val.font = Font.boldMonospacedSystemFont(isLarge ? 12 : 11);
+    val.textColor = color;
+    val.lineLimit = 1;
+  };
+
+  addEvBox("ENDED", summary.pastEventsCount, cMuted);
+  addEvBox("DUE", summary.dueEventsCount, cAmber);
+  addEvBox("NEXT", summary.nextEventsCount, cGreen);
+
+  // 3. Task Inventory bar (Goals | Tasks | Hours)
+  w.addSpacer(isLarge ? 7 : 5);
+  const invBar = w.addStack();
+  invBar.layoutHorizontally();
+  invBar.centerAlignContent();
+  invBar.backgroundColor = cCard;
+  invBar.cornerRadius = 7;
+  invBar.setPadding(isLarge ? 7 : 5, 10, isLarge ? 7 : 5, 10);
+
+  const invLbl = invBar.addText("TASK INVENTORY");
+  invLbl.font = Font.boldMonospacedSystemFont(9);
+  invLbl.textColor = cIndigo;
+  invLbl.lineLimit = 1;
+  invBar.addSpacer();
+  const invVal = invBar.addText(
+    `${summary.inventoryGoalCount}G | ${summary.inventoryTasks.length}T | ${summary.inventoryTotalHours}h`
+  );
+  invVal.font = Font.boldMonospacedSystemFont(10);
+  invVal.textColor = cWhite;
+  invVal.lineLimit = 1;
+
+  // 4. Large widget only: Top 3 Monthly Goals + tappable Quick Note bar
+  if (isLarge) {
+    w.addSpacer(8);
     const mhBox = w.addStack();
     mhBox.layoutVertically();
     mhBox.backgroundColor = cCard;
     mhBox.cornerRadius = 8;
-    mhBox.setPadding(5, 8, 5, 8);
-    summary.topMonthlyGoals.forEach((mg, i) => {
-      const mRow = mhBox.addStack();
-      mRow.layoutHorizontally();
-      const mTitle = mRow.addText(`#${i + 1} ${mg.label}`);
-      mTitle.font = Font.mediumSystemFont(9);
-      mTitle.textColor = cWhite;
-      mTitle.lineLimit = 1;
-      mRow.addSpacer();
-      const mVal = mRow.addText(`${mg.count}  ${(mg.minutes / 60).toFixed(1)}h`);
-      mVal.font = Font.boldMonospacedSystemFont(9);
-      mVal.textColor = cBlue;
-    });
-  }
+    mhBox.setPadding(8, 10, 8, 10);
 
-  // Simultaneous Shadow / Auto-Push Focus items (light grey)
-  const simCount = (summary.concurrentFocusTasks ? summary.concurrentFocusTasks.length : 0) + (summary.autoPushedEvents ? summary.autoPushedEvents.length : 0);
-  if (simCount > 0) {
-    focusCard.addSpacer(2);
-    const simParts = [
-      ...(summary.concurrentFocusTasks || []).map(t => `${t.title}`),
-      ...(summary.autoPushedEvents || []).map(e => `📅 ${e.title}`)
-    ];
-    const simTxt = focusCard.addText(simParts.join(" · "));
-    simTxt.font = Font.mediumSystemFont(10);
-    simTxt.textColor = new Color("#94a3b8");
-    simTxt.lineLimit = 1;
-  }
-
-  // Queue View (Medium: compact Next-in-Queue strip + Focus pill; Large: full Queue card)
-  const queueList = Array.isArray(summary.queueTasks) ? summary.queueTasks : [];
-  if (isLarge) {
-    w.addSpacer(6);
-    const qBox = w.addStack();
-    qBox.layoutVertically();
-    qBox.backgroundColor = cCard;
-    qBox.cornerRadius = 8;
-    qBox.setPadding(6, 8, 6, 8);
-
-    const qHdr = qBox.addText(`📋 NEXT IN QUEUE (${queueList.length})`);
-    qHdr.font = Font.boldMonospacedSystemFont(9);
-    qHdr.textColor = cBlue;
-    qBox.addSpacer(3);
-
-    if (queueList.length === 0) {
-      const emptyQ = qBox.addText("No more tasks in queue — push from Inventory below");
-      emptyQ.font = Font.systemFont(10);
-      emptyQ.textColor = cMuted;
+    const goals = Array.isArray(summary.topMonthlyGoals) ? summary.topMonthlyGoals.slice(0, 3) : [];
+    if (goals.length === 0) {
+      const emptyG = mhBox.addText("No monthly goals scheduled yet");
+      emptyG.font = Font.systemFont(10);
+      emptyG.textColor = cMuted;
     } else {
-      for (const [idx, qt] of queueList.slice(0, 4).entries()) {
-        const qRow = qBox.addStack();
-        qRow.layoutHorizontally();
-        qRow.centerAlignContent();
-
-        const qTitle = qRow.addText(`${idx + 1}. ${qt.title}`);
-        qTitle.font = Font.mediumSystemFont(10);
-        qTitle.textColor = cWhite;
-        qTitle.lineLimit = 1;
-        qTitle.minimumScaleFactor = 0.85;
-
-        qRow.addSpacer(4);
-        const qMeta = qRow.addText(`${qt.estimatedDuration}m`);
-        qMeta.font = Font.mediumMonospacedSystemFont(9);
-        qMeta.textColor = cMuted;
-
-        qRow.addSpacer(6);
-        const focusPill = qRow.addStack();
-        focusPill.backgroundColor = new Color("#1e3a8a", 0.95);
-        focusPill.cornerRadius = 5;
-        focusPill.setPadding(3, 8, 3, 8);
-        focusPill.url = buildActionRunUrl("focus", qt.id, family);
-        const focusTxt = focusPill.addText("▶ Focus");
-        focusTxt.font = Font.boldMonospacedSystemFont(8);
-        focusTxt.textColor = cBlue;
-        focusTxt.lineLimit = 1;
-
-        qBox.addSpacer(2);
-      }
-      if (queueList.length > 4) {
-        const moreQ = qBox.addText(`+${queueList.length - 4} more in queue`);
-        moreQ.font = Font.systemFont(9);
-        moreQ.textColor = cMuted;
-      }
-    }
-    w.addSpacer(6);
-  } else {
-    w.addSpacer(4);
-    const qStrip = w.addStack();
-    qStrip.layoutHorizontally();
-    qStrip.centerAlignContent();
-    const qLbl = qStrip.addText(`⏭ Q(${queueList.length}) `);
-    qLbl.font = Font.boldMonospacedSystemFont(9);
-    qLbl.textColor = cBlue;
-    const qSummary =
-      queueList.length === 0
-        ? "Empty"
-        : queueList
-            .slice(0, 2)
-            .map((qt, idx) => `${idx + 1}. ${qt.title} (${qt.estimatedDuration}m)`)
-            .join(" · ");
-    const qTxt = qStrip.addText(qSummary);
-    qTxt.font = Font.mediumSystemFont(10);
-    qTxt.textColor = queueList.length === 0 ? cMuted : cWhite;
-    qTxt.lineLimit = 1;
-    qTxt.minimumScaleFactor = 0.85;
-    qStrip.addSpacer(4);
-    if (queueList.length > 0) {
-      const mFocusPill = qStrip.addStack();
-      mFocusPill.backgroundColor = new Color("#1e3a8a", 0.95);
-      mFocusPill.cornerRadius = 4;
-      mFocusPill.setPadding(2, 6, 2, 6);
-      mFocusPill.url = buildActionRunUrl("focus", queueList[0].id, family);
-      const mFocusTxt = mFocusPill.addText("▶ Focus");
-      mFocusTxt.font = Font.boldMonospacedSystemFont(8);
-      mFocusTxt.textColor = cBlue;
-      mFocusTxt.lineLimit = 1;
-    }
-    w.addSpacer(5);
-  }
-
-  // Bottom section: Reminders + Inventory (side-by-side on medium, stacked on large)
-  const container = w.addStack();
-  if (isLarge) {
-    container.layoutVertically();
-  } else {
-    container.layoutHorizontally();
-  }
-
-  // Reminders Column / Block
-  const remBox = container.addStack();
-  remBox.layoutVertically();
-  remBox.backgroundColor = cCard;
-  remBox.cornerRadius = 8;
-  remBox.setPadding(6, 8, 6, 8);
-
-  const remHdr = remBox.addText(`⏰ REMINDERS (${summary.todayReminders.length})`);
-  remHdr.font = Font.boldMonospacedSystemFont(9);
-  remHdr.textColor = cAmber;
-  remBox.addSpacer(3);
-
-  const remLimit = isLarge ? 3 : 2;
-  if (summary.todayReminders.length === 0) {
-    const emptyR = remBox.addText("No reminders today");
-    emptyR.font = Font.systemFont(10);
-    emptyR.textColor = cMuted;
-  } else {
-    for (const r of summary.todayReminders.slice(0, remLimit)) {
-      const rTime = formatTime12h((r.reminder && r.reminder.time) || "15:45");
-      const rDur = (r.reminder && r.reminder.durationMinutes) || r.estimatedDuration || 0;
-      const line = remBox.addText(`${rTime} ${r.title}${rDur > 0 ? ` (${rDur}m)` : ""}`);
-      line.font = Font.systemFont(10);
-      line.textColor = cWhite;
-      line.lineLimit = 1;
-      remBox.addSpacer(2);
-    }
-  }
-
-  container.addSpacer(isLarge ? 7 : 8);
-
-  // Inventory Column / Block (Tappable rows to Push to Queue!)
-  const invBox = container.addStack();
-  invBox.layoutVertically();
-  invBox.backgroundColor = cCard;
-  invBox.cornerRadius = 8;
-  invBox.setPadding(6, 8, 6, 8);
-
-  const invHdr = invBox.addText(`📦 INVENTORY (${summary.inventoryTasks.length}) · TAP TO PUSH`);
-  invHdr.font = Font.boldMonospacedSystemFont(9);
-  invHdr.textColor = cIndigo;
-  invBox.addSpacer(3);
-
-  const invLimit = isLarge ? 4 : 2;
-  if (summary.inventoryTasks.length === 0) {
-    const emptyI = invBox.addText("Inventory empty");
-    emptyI.font = Font.systemFont(10);
-    emptyI.textColor = cMuted;
-  } else {
-    // Show ONLY top 1 inventory task per Goal/category; once pushed, the next one appears automatically
-    const invGroups = new Map();
-    for (const inv of summary.inventoryTasks) {
-      const gKey = inv.goalId || "__general__";
-      if (!invGroups.has(gKey)) invGroups.set(gKey, inv);
+      goals.forEach((mg, i) => {
+        if (i > 0) mhBox.addSpacer(5);
+        const mRow = mhBox.addStack();
+        mRow.layoutHorizontally();
+        mRow.centerAlignContent();
+        const mTitle = mRow.addText(`${i + 1}. ${mg.label}`);
+        mTitle.font = Font.mediumSystemFont(11);
+        mTitle.textColor = cWhite;
+        mTitle.lineLimit = 1;
+        mTitle.minimumScaleFactor = 0.85;
+        mRow.addSpacer(6);
+        const mVal = mRow.addText(`${mg.count}  ${(mg.minutes / 60).toFixed(1)}h`);
+        mVal.font = Font.boldMonospacedSystemFont(10);
+        mVal.textColor = cBlue;
+        mVal.lineLimit = 1;
+      });
     }
 
-    const picked = Array.from(invGroups.entries())
-      .slice(0, isLarge ? 5 : 3)
-      .map(([gKey, task]) => ({
-        task,
-        gLabel: gKey === "__general__" ? "Gen" : (summary.goalNameFor(gKey) || "Goal").slice(0, 10)
-      }));
-
-    for (const { task: inv, gLabel } of picked) {
-      const row = invBox.addStack();
-      row.layoutHorizontally();
-      row.centerAlignContent();
-
-      const titleTxt = row.addText(`[${gLabel}] ${inv.title}`);
-      titleTxt.font = Font.mediumSystemFont(10);
-      titleTxt.textColor = cWhite;
-      titleTxt.lineLimit = 1;
-      titleTxt.minimumScaleFactor = 0.85;
-
-      row.addSpacer(4);
-      const pushPill = row.addStack();
-      pushPill.backgroundColor = new Color("#312e81", 0.9);
-      pushPill.cornerRadius = 4;
-      pushPill.setPadding(2, 6, 2, 6);
-      pushPill.url = buildPushRunUrl(inv.id, family);
-      const pushTxt = pushPill.addText(isLarge ? `↗ Push (${inv.estimatedDuration}m)` : "↗ Push");
-      pushTxt.font = Font.boldMonospacedSystemFont(8);
-      pushTxt.textColor = cIndigo;
-      pushTxt.lineLimit = 1;
-
-      invBox.addSpacer(2);
-    }
+    w.addSpacer(8);
+    const noteBar = w.addStack();
+    noteBar.layoutHorizontally();
+    noteBar.centerAlignContent();
+    noteBar.backgroundColor = cCard;
+    noteBar.borderColor = new Color("#475569", 0.6);
+    noteBar.borderWidth = 1;
+    noteBar.cornerRadius = 8;
+    noteBar.setPadding(8, 10, 8, 10);
+    noteBar.url = buildActionRunUrl("add_note", "", family);
+    const noteTxt = noteBar.addText("📝 Write a quick note...");
+    noteTxt.font = Font.systemFont(11);
+    noteTxt.textColor = cMuted;
+    noteTxt.lineLimit = 1;
+    noteBar.addSpacer();
   }
 
   return w;
@@ -2285,6 +2202,57 @@ async function main() {
         const alert = new Alert();
         alert.title = "Task Skipped";
         alert.message = `"${skippedTask.title}" skipped.`;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (_) {}
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "toggle_timer" && targetTaskId) {
+    try {
+      const { toggledTask, runningNow, payload } = await toggleTimerInGist(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      Script.setWidget(buildHomeWidget(summary, targetWidgetFamily, webAppUrl));
+      if (!config.runsInWidget && toggledTask) {
+        const alert = new Alert();
+        alert.title = runningNow ? "Timer Started" : "Timer Paused";
+        alert.message = `"${toggledTask.title}" timer ${runningNow ? "started" : "paused & accumulated"}.`;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (_) {}
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "return_queue" && targetTaskId) {
+    try {
+      const { movedTask, payload } = await returnTaskToQueueInGist(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      Script.setWidget(buildHomeWidget(summary, targetWidgetFamily, webAppUrl));
+      if (!config.runsInWidget && movedTask) {
+        const alert = new Alert();
+        alert.title = "Returned to Queue";
+        alert.message = `"${movedTask.title}" moved back to queue.`;
+        alert.addAction("OK");
+        await alert.presentAlert();
+      }
+    } catch (_) {}
+    Script.complete();
+    return;
+  }
+
+  if (rawAction === "return_inv" && targetTaskId) {
+    try {
+      const { movedTask, payload } = await returnTaskToInventoryInGist(token, gistId, targetTaskId);
+      const summary = deriveSummary(payload);
+      Script.setWidget(buildHomeWidget(summary, targetWidgetFamily, webAppUrl));
+      if (!config.runsInWidget && movedTask) {
+        const alert = new Alert();
+        alert.title = "Returned to Inventory";
+        alert.message = `"${movedTask.title}" moved back to Task Inventory.`;
         alert.addAction("OK");
         await alert.presentAlert();
       }
