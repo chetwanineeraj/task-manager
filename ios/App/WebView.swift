@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WebKit
+import WidgetKit
 
 /// Serves the bundled Vite `www/` build over a custom `app://localhost/` scheme
 /// so ES modules (`<script type="module">`) load cleanly without `file://` CORS errors
@@ -69,9 +70,7 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        // Nothing to cancel for synchronous local bundle reads.
-    }
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 
     private static func mimeType(for ext: String) -> String {
         switch ext {
@@ -106,6 +105,16 @@ struct TaskManagerWebView: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.setURLSchemeHandler(LocalSchemeHandler(), forURLScheme: "app")
 
+        let contentController = config.userContentController
+        contentController.add(context.coordinator, name: "taskManager")
+
+        let markerScript = WKUserScript(
+            source: "window.__IS_NATIVE_IOS_APP__ = true;",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        contentController.addUserScript(markerScript)
+
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
@@ -119,6 +128,8 @@ struct TaskManagerWebView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
 
+        context.coordinator.attach(webView: webView)
+
         if let startURL = URL(string: "app://localhost/index.html") {
             webView.load(URLRequest(url: startURL))
         }
@@ -127,7 +138,143 @@ struct TaskManagerWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        private weak var webView: WKWebView?
+        private var observers: [NSObjectProtocol] = []
+
+        func attach(webView: WKWebView) {
+            self.webView = webView
+
+            NotificationManager.shared.onAction = { [weak self] action, taskId in
+                DispatchQueue.main.async {
+                    self?.dispatchActionToJS(action: action, taskId: taskId)
+                }
+            }
+
+            let deepLinkObs = NotificationCenter.default.addObserver(
+                forName: .taskManagerNativeAction,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.flushPendingAction()
+            }
+            let activeObs = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.flushPendingAction()
+            }
+            observers = [deepLinkObs, activeObs]
+        }
+
+        deinit {
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        // Handle messages posted from JS: window.webkit.messageHandlers.taskManager.postMessage(...)
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any],
+                  let type = body["type"] as? String else { return }
+
+            switch type {
+            case "syncSnapshot":
+                handleSyncSnapshot(body["payload"] as? [String: Any])
+            case "endLiveActivity":
+                LiveActivityManager.shared.endAll()
+            case "requestNotificationPermission":
+                NotificationManager.shared.requestPermission()
+            case "scheduleNotification":
+                handleScheduleNotification(body["payload"] as? [String: Any])
+            case "cancelNotification":
+                if let id = (body["payload"] as? [String: Any])?["id"] as? String {
+                    NotificationManager.shared.cancel(id: id)
+                }
+            case "cancelAllNotifications":
+                NotificationManager.shared.cancelAll()
+            default:
+                break
+            }
+        }
+
+        private func handleSyncSnapshot(_ payload: [String: Any]?) {
+            guard let p = payload else { return }
+            let snapshot = WidgetSnapshot(
+                taskId: p["taskId"] as? String,
+                title: (p["title"] as? String) ?? "All queued tasks completed!",
+                shadowTitle: p["shadowTitle"] as? String,
+                goalName: p["goalName"] as? String,
+                isRunning: (p["isRunning"] as? Bool) ?? false,
+                timerStartedAtIso: p["timerStartedAtIso"] as? String,
+                accumulatedSeconds: (p["accumulatedSeconds"] as? Int) ?? 0,
+                estimatedMinutes: (p["estimatedMinutes"] as? Int) ?? 0,
+                prevTitle: p["prevTitle"] as? String,
+                nextTitle: p["nextTitle"] as? String,
+                endedEvents: (p["endedEvents"] as? Int) ?? 0,
+                dueEvents: (p["dueEvents"] as? Int) ?? 0,
+                nextEvents: (p["nextEvents"] as? Int) ?? 0,
+                invGoals: (p["invGoals"] as? Int) ?? 0,
+                invTasks: (p["invTasks"] as? Int) ?? 0,
+                invHours: (p["invHours"] as? String) ?? "0.0",
+                updatedAt: Date()
+            )
+            SharedStore.saveSnapshot(snapshot)
+            WidgetCenter.shared.reloadAllTimelines()
+            LiveActivityManager.shared.sync(snapshot: snapshot)
+        }
+
+        private func handleScheduleNotification(_ payload: [String: Any]?) {
+            guard let p = payload,
+                  let id = p["id"] as? String,
+                  let title = p["title"] as? String,
+                  let body = p["body"] as? String,
+                  let fireAtIso = p["fireAtIso"] as? String else { return }
+
+            let f1 = ISO8601DateFormatter()
+            f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let fireDate = f1.date(from: fireAtIso) ?? ISO8601DateFormatter().date(from: fireAtIso)
+            guard let date = fireDate else { return }
+
+            NotificationManager.shared.schedule(
+                id: id,
+                title: title,
+                body: body,
+                fireDate: date,
+                taskId: p["taskId"] as? String,
+                withTaskActions: (p["withTaskActions"] as? Bool) ?? true,
+                urgent: (p["urgent"] as? Bool) ?? false
+            )
+        }
+
+        private func flushPendingAction() {
+            guard let pending = SharedStore.consumePendingAction() else { return }
+            dispatchActionToJS(action: pending.action, taskId: pending.taskId)
+        }
+
+        private func dispatchActionToJS(action: String, taskId: String?) {
+            guard let webView = webView else {
+                SharedStore.savePendingAction(PendingNativeAction(action: action, taskId: taskId))
+                return
+            }
+            let obj: [String: Any] = [
+                "action": action,
+                "taskId": taskId ?? ""
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: obj),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            let js = "if (window.__handleNativeAction) { window.__handleNativeAction(\(json)); }"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        // Flush any queued widget/notification action after initial page load.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.flushPendingAction()
+            }
+        }
+
         // Open external tapped links in Safari / corresponding iOS app.
         func webView(
             _ webView: WKWebView,

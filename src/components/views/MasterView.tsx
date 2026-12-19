@@ -15,6 +15,11 @@ import {
   resolveDayType
 } from '../../utils/dateUtils';
 import {
+  isNativeIOSApp,
+  syncNativeMasterSnapshot,
+  endNativeLiveActivity
+} from '../../utils/iosBridge';
+import {
   Archive,
   Calendar,
   Check,
@@ -364,6 +369,94 @@ export const MasterView: React.FC<MasterViewProps> = ({
     setNoteSaved(true);
     window.setTimeout(() => setNoteSaved(false), 1800);
   };
+
+  // Sync live Master View state to native iOS Home Widget + Dynamic Island Live Activity
+  useEffect(() => {
+    if (!isNativeIOSApp()) return;
+    if (!mainTask) {
+      endNativeLiveActivity();
+    }
+    const goalName = mainTask?.goalId ? goals.find(g => g.id === mainTask.goalId)?.name || null : null;
+    const shadowParts = [
+      ...shadowFocusTasks.map(s => s.title),
+      ...shadowEventsNow.map(e => `📅 ${e.title}`)
+    ];
+    syncNativeMasterSnapshot({
+      taskId: mainTask?.id || null,
+      title: mainTask ? mainTask.title : 'All queued tasks completed!',
+      shadowTitle: shadowParts.length > 0 ? shadowParts.join(' · ') : null,
+      goalName,
+      isRunning: isTimerRunning,
+      timerStartedAtIso: activeStartIso || null,
+      accumulatedSeconds: mainTask?.accumulatedActiveSeconds || 0,
+      estimatedMinutes: mainTask?.estimatedDuration || 0,
+      prevTitle: displayedPrevTask?.title || null,
+      nextTitle: displayedNextItem?.title || null,
+      endedEvents: pastEvents.length,
+      dueEvents: dueEvents.length,
+      nextEvents: nextEvents.length,
+      invGoals: inventoryGoalCount,
+      invTasks: inventoryTasks.length,
+      invHours: inventoryTotalHours
+    });
+  }, [
+    mainTask?.id,
+    mainTask?.title,
+    mainTask?.goalId,
+    mainTask?.accumulatedActiveSeconds,
+    mainTask?.estimatedDuration,
+    isTimerRunning,
+    activeStartIso,
+    shadowFocusTasks.length,
+    shadowEventsNow.length,
+    displayedPrevTask?.title,
+    displayedNextItem?.title,
+    pastEvents.length,
+    dueEvents.length,
+    nextEvents.length,
+    inventoryGoalCount,
+    inventoryTasks.length,
+    inventoryTotalHours,
+    goals
+  ]);
+
+  // Handle action buttons tapped from native iOS Notifications or Home Widget deep links
+  useEffect(() => {
+    if (!isNativeIOSApp()) return;
+    window.__handleNativeAction = ({ action, taskId }) => {
+      const targetId = taskId || mainTask?.id;
+      const targetTask = targetId ? tasks.find(t => t.id === targetId && !t.isPastSnapshot) : mainTask;
+      if (action === 'toggle_timer' && targetTask) {
+        const running = Boolean(targetTask.timerStartedAt || targetTask.activeLegStartedAt);
+        if (running) {
+          if (targetTask.timerStartedAt) pauseTaskTimer(targetTask.id);
+          if (targetTask.activeLegStartedAt) pauseTaskLeg(targetTask.id);
+        } else {
+          startTaskTimer(targetTask.id);
+          startTaskLeg(targetTask.id);
+        }
+      } else if (action === 'return_queue' && targetTask) {
+        returnTaskToQueue(targetTask.id);
+      } else if (action === 'return_inv' && targetTask) {
+        returnTaskToInventory(targetTask.id);
+      } else if (action === 'complete' && targetTask) {
+        onPromptCompleteTask(targetTask);
+      }
+    };
+    return () => {
+      delete window.__handleNativeAction;
+    };
+  }, [
+    mainTask,
+    tasks,
+    startTaskTimer,
+    pauseTaskTimer,
+    startTaskLeg,
+    pauseTaskLeg,
+    returnTaskToQueue,
+    returnTaskToInventory,
+    onPromptCompleteTask
+  ]);
 
   const modalEvents =
     eventsModal === 'past' ? pastEvents : eventsModal === 'due' ? dueEvents : nextEvents;
