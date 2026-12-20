@@ -19,6 +19,7 @@ import {
   syncNativeMasterSnapshot,
   endNativeLiveActivity
 } from '../../utils/iosBridge';
+import { calculateCalendarBudgetForRange, formatMinutesDuration } from '../../utils/budgetUtils';
 import {
   Archive,
   Calendar,
@@ -348,49 +349,130 @@ export const MasterView: React.FC<MasterViewProps> = ({
       ? inventoryGroups
       : inventoryGroups.filter(g => g.key === inventoryGoalFilter);
 
-  // 5. Monthly Horizon: Top 3 GOALS clubbed from regular tasks (excluding Routines, Events, Shadows, Reminders)
+  // 5. Monthly Horizon: Top 3 GOALS synced with Budget (includes configured Task Inventory month ranges, excludes Routines/Events/Shadows/Reminders)
   const topMonthlyGoals = useMemo(() => {
     const year = nowDate.getFullYear();
     const monthZero = nowDate.getMonth();
     const days = getDaysInMonth(year, monthZero);
-    const mm = String(monthZero + 1).padStart(2, '0');
-
-    const eligibleTasks = tasks.filter(t => {
-      if (t.isPastSnapshot || t.status === 'archived' || t.isEmptyTimeTask) return false;
-      if (t.itemType === 'routine' || t.itemType === 'reminder') return false;
-      if (t.reminder?.enabled) return false;
-      const g = t.goalId ? goals.find(goal => goal.id === t.goalId) : undefined;
-      if (t.isShadow || g?.isShadow) return false;
-      return true;
+    const budget = calculateCalendarBudgetForRange({
+      year,
+      monthZeroIndexed: monthZero,
+      startDay: 1,
+      endDay: days,
+      goals,
+      tasks: tasks.filter(t => t.itemType !== 'routine' && t.itemType !== 'reminder' && !t.reminder?.enabled),
+      routines: [],
+      dayEvents: [],
+      dayClassifications,
+      includeInventory: true
     });
 
     const totals = new Map<string, { key: string; label: string; minutes: number; taskCount: number }>();
 
-    for (let d = 1; d <= days; d++) {
-      const dateStr = `${year}-${mm}-${String(d).padStart(2, '0')}`;
-      const dayType = resolveDayType(dateStr, dayClassifications);
-      for (const task of eligibleTasks) {
-        if (isTaskSkippedOnDate(task, dateStr)) continue;
-        if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
-        const mins = getTaskDurationOnDate(task, dateStr, dayType);
-        if (mins <= 0) continue;
-        const key = task.goalId || '__general__';
-        const g = task.goalId ? goals.find(goal => goal.id === task.goalId) : undefined;
-        const label = g ? g.name.split('—')[0].trim() : 'General / Unlinked';
-        const existing = totals.get(key);
-        if (existing) {
-          existing.minutes += mins;
-          existing.taskCount += 1;
-        } else {
-          totals.set(key, { key, label, minutes: mins, taskCount: 1 });
-        }
-      }
+    for (const ga of budget.goalAllocations) {
+      if (ga.goal.isShadow) continue;
+      const mins = ga.taskMinutes + ga.inventoryMinutes;
+      const cnt = ga.taskOccurrences + ga.inventoryCount;
+      if (mins <= 0) continue;
+      totals.set(ga.goal.id, {
+        key: ga.goal.id,
+        label: ga.goal.name.split('—')[0].trim(),
+        minutes: mins,
+        taskCount: cnt
+      });
+    }
+
+    if (budget.otherAllocation.taskMinutes > 0) {
+      totals.set('__general__', {
+        key: '__general__',
+        label: 'General / Unlinked',
+        minutes: budget.otherAllocation.taskMinutes,
+        taskCount: budget.otherAllocation.taskOccurrences
+      });
     }
 
     return Array.from(totals.values())
       .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 3);
   }, [tasks, goals, dayClassifications, nowDate]);
+
+  // Single-line timer-logged stats: Today (vs 24h) and Current Month (vs daysInMonth * 24h)
+  const loggedTimerStats = useMemo(() => {
+    const year = nowDate.getFullYear();
+    const monthZero = nowDate.getMonth();
+    const monthPrefix = `${year}-${String(monthZero + 1).padStart(2, '0')}`;
+    const daysInMonth = getDaysInMonth(year, monthZero);
+    const monthCapacityMin = daysInMonth * 24 * 60;
+
+    let todaySec = 0;
+    let monthSec = 0;
+
+    const toLocalDateKey = (rawIso: string): string => {
+      const d = new Date(rawIso);
+      if (Number.isNaN(d.getTime())) return rawIso.slice(0, 10);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    for (const t of tasks) {
+      if (t.isPastSnapshot || t.isEmptyTimeTask) continue;
+
+      const sessionDates = new Set<string>();
+      let sessionsTotalSec = 0;
+      if (Array.isArray(t.timerSessions)) {
+        for (const s of t.timerSessions) {
+          const sec = Math.max(0, Number(s.seconds) || 0);
+          if (sec <= 0) continue;
+          const dKey = toLocalDateKey(s.startedAt || s.stoppedAt);
+          sessionDates.add(dKey);
+          sessionsTotalSec += sec;
+          if (dKey === todayStr) todaySec += sec;
+          if (dKey.startsWith(monthPrefix)) monthSec += sec;
+        }
+      }
+
+      // Fallback to completionLogs only for dates that don't already have explicit timerSessions
+      if (Array.isArray(t.completionLogs)) {
+        for (const log of t.completionLogs) {
+          if (sessionDates.has(log.date)) continue;
+          const logSec = Math.max(0, Number(log.loggedMinutes) || 0) * 60;
+          if (logSec <= 0) continue;
+          if (log.date === todayStr) todaySec += logSec;
+          if (log.date.startsWith(monthPrefix)) monthSec += logSec;
+        }
+      }
+
+      // Unflushed accumulated seconds (if any) on active/paused tasks
+      const extraAcc = Math.max(0, (Number(t.accumulatedActiveSeconds) || 0) - sessionsTotalSec);
+      if (extraAcc > 0 && t.status !== 'completed') {
+        const refDate = (t.lastUpdated || t.pushedToActiveAt || '').slice(0, 10) || todayStr;
+        if (refDate === todayStr) todaySec += extraAcc;
+        if (refDate.startsWith(monthPrefix)) monthSec += extraAcc;
+      }
+
+      // Live running timer delta
+      const runIso = t.timerStartedAt || t.activeLegStartedAt;
+      if (runIso) {
+        const startMs = new Date(runIso).getTime();
+        if (!Number.isNaN(startMs)) {
+          const liveDelta = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+          todaySec += liveDelta;
+          monthSec += liveDelta;
+        }
+      }
+    }
+
+    const todayMin = todaySec / 60;
+    const monthMin = monthSec / 60;
+    const todayPct = Math.round((todayMin / (24 * 60)) * 1000) / 10;
+    const monthPct = monthCapacityMin > 0 ? Math.round((monthMin / monthCapacityMin) * 1000) / 10 : 0;
+
+    return {
+      todayMin: Math.floor(todayMin),
+      monthMin: Math.floor(monthMin),
+      todayPct,
+      monthPct
+    };
+  }, [tasks, nowDate, nowMs, todayStr]);
 
   const handleSaveNote = (e: React.FormEvent) => {
     e.preventDefault();
@@ -901,6 +983,13 @@ export const MasterView: React.FC<MasterViewProps> = ({
             </div>
           </form>
         </section>
+
+        {/* Single-line Timer Logged Summary (Today vs 24h + Current Month %) */}
+        <p className="text-center text-[11px] font-mono text-slate-500 dark:text-slate-400 pt-1 pb-2">
+          Logged Today: <strong className="text-slate-700 dark:text-slate-200">{formatMinutesDuration(loggedTimerStats.todayMin)}</strong> / 24h ({loggedTimerStats.todayPct}%)
+          {' '}&bull;{' '}
+          Month: <strong className="text-slate-700 dark:text-slate-200">{formatMinutesDuration(loggedTimerStats.monthMin)}</strong> ({loggedTimerStats.monthPct}%)
+        </p>
       </main>
 
       {/* Events & Routines List Modal (with Complete tick + Push to Focus when duration > 0) */}
