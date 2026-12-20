@@ -360,7 +360,13 @@ export const MasterView: React.FC<MasterViewProps> = ({
       startDay: 1,
       endDay: days,
       goals,
-      tasks: tasks.filter(t => t.itemType !== 'routine' && t.itemType !== 'reminder' && !t.reminder?.enabled),
+      tasks: tasks.filter(t => {
+        if (t.itemType === 'routine' || t.itemType === 'reminder' || t.reminder?.enabled) return false;
+        if (t.isShadow) return false;
+        const g = t.goalId ? goals.find(goal => goal.id === t.goalId) : undefined;
+        if (g?.isShadow) return false;
+        return true;
+      }),
       routines: [],
       dayEvents: [],
       dayClassifications,
