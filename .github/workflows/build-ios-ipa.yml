@@ -68,6 +68,33 @@ jobs:
           rm -f /tmp/alarm.wav
           ls -lh ios/App/alarm.caf
 
+      - name: Inject Gist secrets into ios/Shared/GistSecrets.swift
+        env:
+          TM_GIST_TOKEN: ${{ secrets.TM_GIST_TOKEN }}
+          TM_GIST_ID: ${{ secrets.TM_GIST_ID }}
+        run: |
+          python3 - <<'PY'
+          import os
+          tok = os.environ.get("TM_GIST_TOKEN", "").strip()
+          gid = os.environ.get("TM_GIST_ID", "").strip()
+          esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+          code = f'''import Foundation
+
+          public enum GistSecrets {{
+              public static let token: String = "{esc(tok)}"
+              public static let gistId: String = "{esc(gid)}"
+              public static let filename: String = "planner-data.json"
+
+              public static var isConfigured: Bool {{
+                  !token.isEmpty && !gistId.isEmpty
+              }}
+          }}
+          '''
+          with open("ios/Shared/GistSecrets.swift", "w", encoding="utf-8") as f:
+              f.write(code)
+          print("GistSecrets configured:", bool(tok and gid))
+          PY
+
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then

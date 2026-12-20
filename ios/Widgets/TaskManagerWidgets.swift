@@ -54,9 +54,19 @@ struct MasterViewProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<MasterViewEntry>) -> Void) {
-        let entry = MasterViewEntry(date: Date(), snapshot: SharedStore.loadSnapshot())
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        let fallback = SharedStore.loadSnapshot()
+        if GistSecrets.isConfigured {
+            Task {
+                let live = await GistClient.fetchSnapshot()
+                let entry = MasterViewEntry(date: Date(), snapshot: live ?? fallback)
+                let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+                completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+            }
+        } else {
+            let entry = MasterViewEntry(date: Date(), snapshot: fallback)
+            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        }
     }
 }
 
@@ -104,30 +114,46 @@ struct MasterViewWidgetView: View {
 
                 if let tid = snap.taskId, !tid.isEmpty {
                     HStack(spacing: 5) {
-                        actionLink(
-                            label: snap.isRunning ? "⏸ Pause" : "▶ Start",
-                            url: "taskmanager://action?type=toggle_timer&taskId=\(tid)",
+                        interactivePill(
+                            label: snap.isRunning ? "⏸ Stop" : "▶ Start",
+                            actionType: "toggle_timer",
+                            taskId: tid,
                             bg: snap.isRunning ? Color.orange.opacity(0.30) : Color.blue.opacity(0.35),
                             fg: snap.isRunning ? Color(red: 0.984, green: 0.749, blue: 0.141) : Color(red: 0.576, green: 0.773, blue: 0.992)
                         )
-                        actionLink(
-                            label: "↩ Queue",
-                            url: "taskmanager://action?type=return_queue&taskId=\(tid)",
+                        interactivePill(
+                            label: "↩ Q",
+                            actionType: "return_queue",
+                            taskId: tid,
                             bg: Color.white.opacity(0.14),
                             fg: .white
                         )
-                        actionLink(
+                        interactivePill(
                             label: "📦 Inv",
-                            url: "taskmanager://action?type=return_inv&taskId=\(tid)",
+                            actionType: "return_inv",
+                            taskId: tid,
                             bg: Color.indigo.opacity(0.35),
                             fg: Color(red: 0.647, green: 0.706, blue: 0.988)
                         )
-                        actionLink(
+                        interactivePill(
                             label: "✓ Done",
-                            url: "taskmanager://action?type=complete&taskId=\(tid)",
+                            actionType: "complete",
+                            taskId: tid,
                             bg: Color.green.opacity(0.30),
                             fg: Color(red: 0.290, green: 0.871, blue: 0.502)
                         )
+                        if #available(iOS 17.0, *) {
+                            Button(intent: RefreshWidgetIntent()) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color.white.opacity(0.75))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.10))
+                                    .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 
@@ -198,18 +224,33 @@ struct MasterViewWidgetView: View {
         .masterWidgetBackground()
     }
 
-    private func actionLink(label: String, url: String, bg: Color, fg: Color) -> some View {
-        let dest = URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!
-        return Link(destination: dest) {
-            Text(label)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundColor(fg)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .background(bg)
-                .cornerRadius(6)
+    @ViewBuilder
+    private func interactivePill(label: String, actionType: String, taskId: String, bg: Color, fg: Color) -> some View {
+        let content = Text(label)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundColor(fg)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(bg)
+            .cornerRadius(6)
+
+        if #available(iOS 17.0, *) {
+            switch actionType {
+            case "toggle_timer":
+                Button(intent: ToggleTimerIntent(taskId: taskId)) { content }.buttonStyle(.plain)
+            case "return_queue":
+                Button(intent: ReturnQueueIntent(taskId: taskId)) { content }.buttonStyle(.plain)
+            case "return_inv":
+                Button(intent: ReturnInvIntent(taskId: taskId)) { content }.buttonStyle(.plain)
+            default:
+                Button(intent: CompleteTaskIntent(taskId: taskId)) { content }.buttonStyle(.plain)
+            }
+        } else {
+            let raw = "taskmanager://action?type=\(actionType)&taskId=\(taskId)"
+            let dest = URL(string: raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!
+            Link(destination: dest) { content }
         }
     }
 
@@ -382,45 +423,92 @@ struct ActiveTaskWidget: Widget {
                 Spacer(minLength: 0)
                 if let tid = snap.taskId, !tid.isEmpty {
                     HStack(spacing: 5) {
-                        Link(destination: URL(string: "taskmanager://action?type=toggle_timer&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
-                            Text(snap.isRunning ? "⏸ Stop" : "▶ Start")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(snap.isRunning ? Color(red: 0.984, green: 0.749, blue: 0.141) : Color(red: 0.576, green: 0.773, blue: 0.992))
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(snap.isRunning ? Color.orange.opacity(0.30) : Color.blue.opacity(0.35))
-                                .cornerRadius(7)
-                        }
-                        Link(destination: URL(string: "taskmanager://action?type=return_queue&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
-                            Text("↩ Q")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(Color.white.opacity(0.14))
-                                .cornerRadius(7)
-                        }
-                        Link(destination: URL(string: "taskmanager://action?type=return_inv&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
-                            Text("📦 Inv")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(Color(red: 0.647, green: 0.706, blue: 0.988))
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(Color.indigo.opacity(0.35))
-                                .cornerRadius(7)
-                        }
-                        Link(destination: URL(string: "taskmanager://action?type=complete&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
-                            Text("✓ Done")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(Color(red: 0.290, green: 0.871, blue: 0.502))
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(Color.green.opacity(0.30))
-                                .cornerRadius(7)
+                        if #available(iOS 17.0, *) {
+                            Button(intent: ToggleTimerIntent(taskId: tid)) {
+                                Text(snap.isRunning ? "⏸ Stop" : "▶ Start")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(snap.isRunning ? Color(red: 0.984, green: 0.749, blue: 0.141) : Color(red: 0.576, green: 0.773, blue: 0.992))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(snap.isRunning ? Color.orange.opacity(0.30) : Color.blue.opacity(0.35))
+                                    .cornerRadius(7)
+                            }
+                            .buttonStyle(.plain)
+                            Button(intent: ReturnQueueIntent(taskId: tid)) {
+                                Text("↩ Q")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.white.opacity(0.14))
+                                    .cornerRadius(7)
+                            }
+                            .buttonStyle(.plain)
+                            Button(intent: ReturnInvIntent(taskId: tid)) {
+                                Text("📦 Inv")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color(red: 0.647, green: 0.706, blue: 0.988))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.indigo.opacity(0.35))
+                                    .cornerRadius(7)
+                            }
+                            .buttonStyle(.plain)
+                            Button(intent: CompleteTaskIntent(taskId: tid)) {
+                                Text("✓ Done")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color(red: 0.290, green: 0.871, blue: 0.502))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.green.opacity(0.30))
+                                    .cornerRadius(7)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Link(destination: URL(string: "taskmanager://action?type=toggle_timer&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
+                                Text(snap.isRunning ? "⏸ Stop" : "▶ Start")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(snap.isRunning ? Color(red: 0.984, green: 0.749, blue: 0.141) : Color(red: 0.576, green: 0.773, blue: 0.992))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(snap.isRunning ? Color.orange.opacity(0.30) : Color.blue.opacity(0.35))
+                                    .cornerRadius(7)
+                            }
+                            Link(destination: URL(string: "taskmanager://action?type=return_queue&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
+                                Text("↩ Q")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.white.opacity(0.14))
+                                    .cornerRadius(7)
+                            }
+                            Link(destination: URL(string: "taskmanager://action?type=return_inv&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
+                                Text("📦 Inv")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color(red: 0.647, green: 0.706, blue: 0.988))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.indigo.opacity(0.35))
+                                    .cornerRadius(7)
+                            }
+                            Link(destination: URL(string: "taskmanager://action?type=complete&taskId=\(tid)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "taskmanager://open")!) {
+                                Text("✓ Done")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(Color(red: 0.290, green: 0.871, blue: 0.502))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Color.green.opacity(0.30))
+                                    .cornerRadius(7)
+                            }
                         }
                     }
                 }
