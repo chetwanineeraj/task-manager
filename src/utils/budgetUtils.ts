@@ -120,6 +120,8 @@ export function getDateAllocatedMinutes(
 
   for (const task of tasks) {
     if (task.isPastSnapshot || task.isEmptyTimeTask || task.status === 'archived') continue;
+    // Skip tasks pushed from Events/Routines so the original Event/Routine isn't double-counted
+    if (task.sourceEventId || task.sourceRoutineId) continue;
     if (isTaskSkippedOnDate(task, dateStr)) continue;
     if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
     total += getTaskDurationOnDate(task, dateStr, dayType);
@@ -253,7 +255,13 @@ export function calculateCalendarBudgetForRange(params: {
 
   if (daysCount > 0) {
     const monthStr = String(monthZeroIndexed + 1).padStart(2, '0');
-    const activeTasks = tasks.filter(t => t.status !== 'archived');
+    const activeTasks = tasks.filter(
+      t =>
+        t.status !== 'archived' &&
+        !t.isEmptyTimeTask &&
+        !t.sourceEventId &&
+        !t.sourceRoutineId
+    );
 
     for (let day = clampedStart; day <= clampedEnd; day++) {
       const dateStr = `${year}-${monthStr}-${String(day).padStart(2, '0')}`;
@@ -364,7 +372,8 @@ export function calculateCalendarBudgetForRange(params: {
     }
   }
 
-  const goalAllocations = Array.from(goalMap.values());
+  // Hide 0-minute goal rows (including empty archived goals) from the Budget view
+  const goalAllocations = Array.from(goalMap.values()).filter(g => g.totalMinutes > 0);
   const totalGoalMinutes = goalAllocations.reduce((sum, g) => sum + g.totalMinutes, 0);
   const totalAllocatedMinutes = totalGoalMinutes + otherAllocation.totalMinutes;
   const unallocatedMinutes = totalCapacityMinutes - totalAllocatedMinutes;
@@ -468,7 +477,13 @@ export function calculateShadowBudgetForRange(params: {
 
   if (clampedEnd >= clampedStart) {
     const monthStr = String(monthZeroIndexed + 1).padStart(2, '0');
-    const activeTasks = tasks.filter(t => t.status !== 'archived');
+    const activeTasks = tasks.filter(
+      t =>
+        t.status !== 'archived' &&
+        !t.isEmptyTimeTask &&
+        !t.sourceEventId &&
+        !t.sourceRoutineId
+    );
 
     for (let day = clampedStart; day <= clampedEnd; day++) {
       const dateStr = `${year}-${monthStr}-${String(day).padStart(2, '0')}`;
@@ -540,8 +555,9 @@ export function calculateShadowBudgetForRange(params: {
   }
 
   const shadowCapacityMinutes = shadowTaskMinutes + shadowRoutineMinutes + shadowEventMinutes;
+  // Avoid double-counting overlapping regular time as overflow too
   const regularOverflowMinutes = includeOverflow
-    ? Math.max(0, regularTotalAllocatedMinutes - regularTotalCapacityMinutes)
+    ? Math.max(0, (regularTotalAllocatedMinutes - overlappingRegularMinutes) - regularTotalCapacityMinutes)
     : 0;
   const shadowAllocatedMinutes = overlappingRegularMinutes + regularOverflowMinutes;
   const shadowAvailableMinutes = shadowCapacityMinutes - shadowAllocatedMinutes;

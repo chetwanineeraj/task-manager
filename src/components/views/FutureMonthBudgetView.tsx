@@ -603,21 +603,25 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
                       </span>
                     </div>
 
-                    {/* Calendar Source Breakdown */}
+                    {/* Calendar Source Breakdown (0m sources hidden) */}
                     <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                      <span className="inline-flex items-center space-x-1">
-                        <CheckSquare className="w-3 h-3 text-blue-500" />
-                        <span>
-                          Tasks: {formatMinutesDuration(taskMinutes)} ({taskOccurrences})
+                      {taskMinutes > 0 && (
+                        <span className="inline-flex items-center space-x-1">
+                          <CheckSquare className="w-3 h-3 text-blue-500" />
+                          <span>
+                            Tasks: {formatMinutesDuration(taskMinutes)} ({taskOccurrences})
+                          </span>
                         </span>
-                      </span>
-                      <span className="inline-flex items-center space-x-1">
-                        <Repeat className="w-3 h-3 text-purple-500" />
-                        <span>
-                          Routines: {formatMinutesDuration(routineMinutes)} ({routineOccurrences} day
-                          {routineOccurrences === 1 ? '' : 's'})
+                      )}
+                      {routineMinutes > 0 && (
+                        <span className="inline-flex items-center space-x-1">
+                          <Repeat className="w-3 h-3 text-purple-500" />
+                          <span>
+                            Routines: {formatMinutesDuration(routineMinutes)} ({routineOccurrences} day
+                            {routineOccurrences === 1 ? '' : 's'})
+                          </span>
                         </span>
-                      </span>
+                      )}
                       {inventoryMinutes > 0 && (
                         <span className="inline-flex items-center space-x-1 text-indigo-600 dark:text-indigo-400">
                           <span>
@@ -659,13 +663,14 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
             }
           )}
 
-          {activeSlice.goalAllocations.length === 0 && (
+          {activeSlice.goalAllocations.length === 0 && activeSlice.otherAllocation.totalMinutes <= 0 && (
             <div className="px-6 py-6 text-center text-xs text-slate-400">
-              No goals created yet.
+              No positive-duration allocations (&gt; 0 min) in this period.
             </div>
           )}
 
-          {/* Other (Unassigned Tasks / Routines & Day Events) */}
+          {/* Other (Unassigned Tasks / Routines & Day Events) — hidden if 0m */}
+          {activeSlice.otherAllocation.totalMinutes > 0 && (
           <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50/50 dark:bg-slate-800/20">
             <div className="min-w-0 flex-1">
               <div className="flex items-center space-x-2">
@@ -675,18 +680,24 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
                 </span>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                <span>
-                  Tasks: {formatMinutesDuration(activeSlice.otherAllocation.taskMinutes)} (
-                  {activeSlice.otherAllocation.taskOccurrences})
-                </span>
-                <span>
-                  Routines: {formatMinutesDuration(activeSlice.otherAllocation.routineMinutes)} (
-                  {activeSlice.otherAllocation.routineOccurrences})
-                </span>
-                <span>
-                  Events: {formatMinutesDuration(activeSlice.otherAllocation.eventMinutes)} (
-                  {activeSlice.otherAllocation.eventOccurrences})
-                </span>
+                {activeSlice.otherAllocation.taskMinutes > 0 && (
+                  <span>
+                    Tasks: {formatMinutesDuration(activeSlice.otherAllocation.taskMinutes)} (
+                    {activeSlice.otherAllocation.taskOccurrences})
+                  </span>
+                )}
+                {activeSlice.otherAllocation.routineMinutes > 0 && (
+                  <span>
+                    Routines: {formatMinutesDuration(activeSlice.otherAllocation.routineMinutes)} (
+                    {activeSlice.otherAllocation.routineOccurrences})
+                  </span>
+                )}
+                {activeSlice.otherAllocation.eventMinutes > 0 && (
+                  <span>
+                    Events: {formatMinutesDuration(activeSlice.otherAllocation.eventMinutes)} (
+                    {activeSlice.otherAllocation.eventOccurrences})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -724,6 +735,7 @@ export const FutureMonthBudgetView: React.FC<FutureMonthBudgetViewProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Unallocated / Free Time Footer Row */}
           <div className="px-4 sm:px-6 py-4 bg-slate-50 dark:bg-slate-800/80 flex flex-wrap items-center justify-between gap-3 font-mono">

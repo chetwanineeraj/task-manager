@@ -119,10 +119,12 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
       const dayType = resolveDayType(dateStr, dayClassifications);
 
       for (const task of activeTasks) {
+        if (task.isEmptyTimeTask || task.sourceEventId || task.sourceRoutineId) continue;
         if (isTaskSkippedOnDate(task, dateStr)) continue;
         if (!isTaskScheduledOnDate(task, dateStr, dayType)) continue;
 
         const mins = getTaskDurationOnDate(task, dateStr, dayType);
+        if (mins <= 0) continue;
         const key = task.title.trim().toLowerCase();
         const existing = taskGroupMap.get(key);
         if (existing) {
@@ -134,6 +136,7 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
       }
 
       for (const routine of routines) {
+        if (routine.defaultDuration <= 0) continue;
         if (!isRoutineScheduledOnDate(routine, dateStr, dayType)) continue;
 
         const liveTarget = routineGroupMap.get(routine.id);
@@ -153,6 +156,7 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
       }
 
       for (const evt of dayEvents) {
+        if (evt.duration <= 0) continue;
         if (!isDateInEffectiveRange(dateStr, evt.effectiveFrom, evt.effectiveUntil)) continue;
         if (!isEventForDate(evt, dateStr, dayType)) continue;
 
@@ -169,9 +173,9 @@ export const MultiHorizonView: React.FC<MultiHorizonViewProps> = ({ initialHoriz
     }
 
     return {
-      clubbedTasks: Array.from(taskGroupMap.values()).sort((a, b) => b.count - a.count),
-      routineCounts: Array.from(routineGroupMap.values()).filter(r => r.count > 0),
-      clubbedEvents: Array.from(eventGroupMap.values()).sort((a, b) => b.count - a.count)
+      clubbedTasks: Array.from(taskGroupMap.values()).filter(t => t.totalMinutes > 0).sort((a, b) => b.count - a.count),
+      routineCounts: Array.from(routineGroupMap.values()).filter(r => r.count > 0 && r.totalMinutes > 0),
+      clubbedEvents: Array.from(eventGroupMap.values()).filter(e => e.totalMinutes > 0).sort((a, b) => b.count - a.count)
     };
   }, [selectedYear, selectedMonth, tasks, routines, dayEvents, dayClassifications]);
 
