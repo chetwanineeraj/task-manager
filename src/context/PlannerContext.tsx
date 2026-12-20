@@ -136,6 +136,8 @@ interface PlannerContextType {
   updateDayEvent: (id: string, updates: Partial<DayEvent>) => void;
   deleteDayEvent: (id: string) => void;
   toggleDayEventComplete: (id: string, targetDateStr?: string) => void;
+  pushEventToFocus: (event: DayEvent, targetDateStr?: string) => void;
+  pushRoutineToFocus: (routine: Routine, targetDateStr?: string) => void;
 
   // Day Classification & Calendar Build
   setDayClassification: (dates: string[], type: DayType) => void;
@@ -1250,6 +1252,23 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!task.isEmptyTimeTask) {
       rollUpGoalCompletion(task.goalId, loggedDuration);
     }
+
+    // Auto-sync completion back to the source Event or Routine if this task was pushed from Events
+    if (task.sourceEventId) {
+      const srcDate = task.sourceDateStr || dateStr;
+      setDayEvents(prev =>
+        prev.map(e => {
+          if (e.id !== task.sourceEventId) return e;
+          const existing = e.completedDates || [];
+          if (existing.includes(srcDate)) return e;
+          return { ...e, completedDates: [...existing, srcDate] };
+        })
+      );
+    }
+    if (task.sourceRoutineId) {
+      const srcDate = task.sourceDateStr || dateStr;
+      completeRoutine(task.sourceRoutineId, srcDate);
+    }
   };
 
   const skipTask = (id: string, targetDateStr?: string) => {
@@ -1849,6 +1868,144 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
+  // Atomic helper to push a new or existing Event/Routine-linked task straight to active focus
+  const upsertAndFocusLinkedTask = (
+    matchFn: (t: Task) => boolean,
+    buildNew: (nowIso: string) => Task,
+    targetIsShadow: boolean
+  ) => {
+    const nowIso = new Date().toISOString();
+    const activeId = currentTask?.id;
+    const activeGoal = currentTask?.goalId ? goals.find(g => g.id === currentTask.goalId) : undefined;
+    const activeIsShadow = Boolean(currentTask?.isShadow || activeGoal?.isShadow);
+
+    setTasks(prev => {
+      const existing = prev.find(t => !t.isPastSnapshot && matchFn(t));
+      const targetTaskId = existing ? existing.id : '';
+      let promotedEntry: Task | null = existing
+        ? {
+            ...existing,
+            status: 'in_progress' as TaskStatus,
+            pushedToActiveAt: existing.pushedToActiveAt || nowIso,
+            lastUpdated: nowIso
+          }
+        : buildNew(nowIso);
+
+      const restTasks: Task[] = [];
+      for (const t of prev) {
+        if (t.isPastSnapshot) {
+          restTasks.push(t);
+          continue;
+        }
+        if (existing && t.id === targetTaskId) {
+          continue;
+        }
+        if (t.isEmptyTimeTask && t.status === 'in_progress') {
+          restTasks.push({
+            ...closeActiveLeg(t, new Date()),
+            status: 'pending' as TaskStatus,
+            order: 999999,
+            lastUpdated: nowIso
+          });
+          continue;
+        }
+        if (activeId && t.id === activeId && !t.isEmptyTimeTask && (targetIsShadow || activeIsShadow)) {
+          restTasks.push({
+            ...t,
+            status: 'in_progress' as TaskStatus,
+            pushedToActiveAt: t.pushedToActiveAt || nowIso,
+            lastUpdated: nowIso
+          });
+          continue;
+        }
+        if (t.status === 'in_progress') {
+          const tGoal = t.goalId ? goals.find(g => g.id === t.goalId) : undefined;
+          const tIsShadow = Boolean(t.isShadow || tGoal?.isShadow);
+          if (!targetIsShadow && !tIsShadow) {
+            restTasks.push({
+              ...closeActiveLeg(stopAndAccumulateTaskTimer(t, nowIso), new Date()),
+              status: 'pending' as TaskStatus,
+              lastUpdated: nowIso
+            });
+            continue;
+          }
+        }
+        restTasks.push(t);
+      }
+
+      const nextList = [promotedEntry, ...restTasks];
+      return nextList.map((t, idx) => (t.isPastSnapshot ? t : { ...t, order: t.isEmptyTimeTask ? 999999 : idx }));
+    });
+  };
+
+  const pushEventToFocus = (event: DayEvent, targetDateStr?: string) => {
+    const duration = Math.max(0, Number(event.duration) || 0);
+    if (duration <= 0) return;
+    const dateStr = targetDateStr || getTodayDateStr();
+    const timeStr = event.time || '09:00';
+    upsertAndFocusLinkedTask(
+      t => t.sourceEventId === event.id && t.sourceDateStr === dateStr,
+      nowIso => ({
+        id: `task-evt-${event.id}-${dateStr}`,
+        itemType: 'regular',
+        title: event.title,
+        description: `Pushed from event (${timeStr}, ${duration}m)`,
+        estimatedDuration: duration,
+        sdt: `${dateStr} ${timeStr}`,
+        taskQuantity: 1,
+        repeat: 'none',
+        reminder: { enabled: false, frequency: 'once', date: dateStr, time: timeStr, durationMinutes: duration },
+        pushToCalendar: false,
+        isShadow: Boolean(event.isShadow),
+        dayTypeTag: 'both',
+        status: 'in_progress',
+        loggedTimeMinutes: 0,
+        order: 0,
+        pushedToActiveAt: nowIso,
+        sourceEventId: event.id,
+        sourceDateStr: dateStr,
+        lastUpdated: nowIso
+      }),
+      Boolean(event.isShadow)
+    );
+  };
+
+  const pushRoutineToFocus = (routine: Routine, targetDateStr?: string) => {
+    const duration = Math.max(0, Number(routine.defaultDuration) || 0);
+    if (duration <= 0) return;
+    const dateStr = targetDateStr || getTodayDateStr();
+    const timeStr = routine.time || '07:00';
+    const rGoal = routine.goalId ? goals.find(g => g.id === routine.goalId) : undefined;
+    const isShadow = Boolean(rGoal?.isShadow);
+    upsertAndFocusLinkedTask(
+      t => t.sourceRoutineId === routine.id && t.sourceDateStr === dateStr,
+      nowIso => ({
+        id: `task-rout-${routine.id}-${dateStr}`,
+        itemType: 'regular',
+        title: routine.name,
+        description: `Pushed from routine (${timeStr}, ${duration}m)`,
+        goalId: routine.goalId,
+        routineId: routine.id,
+        estimatedDuration: duration,
+        sdt: `${dateStr} ${timeStr}`,
+        taskQuantity: 1,
+        repeat: 'none',
+        reminder: { enabled: false, frequency: 'once', date: dateStr, time: timeStr, durationMinutes: duration },
+        pushToCalendar: false,
+        isShadow,
+        dayTypeTag: routine.dayTypeTag || 'both',
+        status: 'in_progress',
+        loggedTimeMinutes: 0,
+        order: 0,
+        pushedToActiveAt: nowIso,
+        sourceRoutineId: routine.id,
+        sourceDateStr: dateStr,
+        lastUpdated: nowIso
+      }),
+      isShadow
+    );
+  };
+
   // Calendar Day-Type Labeling (FR-6)
   const setDayClassification = (dates: string[], type: DayType) => {
     setDayClassifications(prev => {
@@ -2364,6 +2521,8 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateDayEvent,
         deleteDayEvent,
         toggleDayEventComplete,
+        pushEventToFocus,
+        pushRoutineToFocus,
         setDayClassification,
         executeRollover,
         lastRolloverResult,

@@ -36,12 +36,12 @@ jobs:
           mkdir -p ios/App/www
           cp -R dist/. ios/App/www/
 
-      - name: Generate 26s custom alarm.caf notification sound
+      - name: Generate 20s custom alarm.caf notification sound (PCM LEI16)
         run: |
           python3 - <<'PY'
           import math, struct, wave
-          sr = 22050
-          duration = 26.0
+          sr = 16000
+          duration = 20.0
           n_samples = int(sr * duration)
           # Repeating crisp triple-beep alarm pattern (0.9s active / 0.6s pause)
           with wave.open('/tmp/alarm.wav', 'w') as wf:
@@ -57,14 +57,14 @@ jobs:
                       local = cycle % 0.26 if cycle < 0.52 else (cycle - 0.52)
                       env = min(1.0, local / 0.015) * min(1.0, max(0.0, (0.20 - local) / 0.02))
                       freq = 880.0 if cycle < 0.52 else 1174.66
-                      val = 0.72 * env * (math.sin(2 * math.pi * freq * t) + 0.35 * math.sin(2 * math.pi * freq * 2 * t))
+                      val = 0.85 * env * (math.sin(2 * math.pi * freq * t) + 0.35 * math.sin(2 * math.pi * freq * 2 * t))
                   else:
                       val = 0.0
                   s = max(-32767, min(32767, int(val * 32767)))
                   buf += struct.pack('<h', s)
               wf.writeframes(buf)
           PY
-          afconvert -f caff -d ima4 /tmp/alarm.wav ios/App/alarm.caf
+          afconvert -f caff -d LEI16@16000 /tmp/alarm.wav ios/App/alarm.caf
           rm -f /tmp/alarm.wav
           ls -lh ios/App/alarm.caf
 

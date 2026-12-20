@@ -47,7 +47,7 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
       title: title.trim(),
       date: date.trim() || initialDate || getTodayDateStr(),
       time: time.trim() || '09:00',
-      duration: Number(duration) || 30,
+      duration: duration.trim() === '' ? 30 : Math.max(0, Number(duration) || 0),
       dayTypeLabel,
       repeat,
       isShadow,
@@ -136,10 +136,10 @@ export const AddEventModal: React.FC<AddEventModalProps> = ({
               </label>
               <input
                 type="number"
-                min="5"
+                min="0"
                 value={duration}
                 onChange={e => setDuration(e.target.value)}
-                placeholder="e.g. 30"
+                placeholder="e.g. 0 or 30"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-800 dark:text-slate-200"
               />
             </div>

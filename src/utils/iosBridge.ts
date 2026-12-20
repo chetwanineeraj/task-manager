@@ -94,3 +94,11 @@ export function cancelNativeNotificationsByPrefix(prefix: string) {
 export function endNativeLiveActivity() {
   post('endLiveActivity');
 }
+
+export function playNativeAlarmSound() {
+  post('playAlarmSound');
+}
+
+export function stopNativeAlarmSound() {
+  post('stopAlarmSound');
+}

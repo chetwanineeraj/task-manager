@@ -1,3 +1,5 @@
+import AudioToolbox
+import AVFoundation
 import Foundation
 import UserNotifications
 
@@ -12,6 +14,42 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     /// Called when the user taps a notification action button.
     var onAction: ((String, String?) -> Void)?
+
+    private var alarmPlayer: AVAudioPlayer?
+
+    func playAlarmSound() {
+        DispatchQueue.main.async {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default, options: [.duckOthers])
+                try session.setActive(true)
+            } catch {
+                // Ignore session errors and still attempt playback
+            }
+            guard let url = Bundle.main.url(forResource: "alarm", withExtension: "caf") else {
+                AudioServicesPlaySystemSound(1005)
+                return
+            }
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.numberOfLoops = 0
+                player.volume = 1.0
+                player.prepareToPlay()
+                player.play()
+                self.alarmPlayer = player
+            } catch {
+                AudioServicesPlaySystemSound(1005)
+            }
+        }
+    }
+
+    func stopAlarmSound() {
+        DispatchQueue.main.async {
+            self.alarmPlayer?.stop()
+            self.alarmPlayer = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+    }
 
     private override init() {
         super.init()
@@ -173,12 +211,16 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    // Show banners even when app is in foreground.
+    // Show banners even when app is in foreground, and play the loud speaker alarm for task-end hits.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let reqId = notification.request.identifier
+        if reqId.hasPrefix("task-end-") && !reqId.hasPrefix("task-end-warn-") {
+            playAlarmSound()
+        }
         completionHandler([.banner, .sound, .list])
     }
 
@@ -188,6 +230,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        stopAlarmSound()
         let taskId = response.notification.request.content.userInfo["taskId"] as? String
         let mappedAction: String?
         switch response.actionIdentifier {

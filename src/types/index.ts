@@ -112,6 +112,9 @@ export interface Task extends EffectiveRange {
   skippedDates?: string[];
   completionLogs?: TaskCompletionLog[];
   externalEventId?: string;
+  sourceEventId?: string;
+  sourceRoutineId?: string;
+  sourceDateStr?: string;
   lastUpdated?: string;
 }
 

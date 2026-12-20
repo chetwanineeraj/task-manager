@@ -48,8 +48,29 @@ interface MasterViewProps {
 type EventsModalMode = null | 'past' | 'due' | 'next';
 
 type QueuePreviewItem =
-  | { kind: 'task'; id: string; title: string; timeMinutes: number; task: Task }
-  | { kind: 'routine'; id: string; title: string; timeMinutes: number; routine: Routine };
+  | { kind: 'task'; id: string; title: string; timeMinutes: number; task: Task };
+
+type ScheduleModalEntry =
+  | {
+      kind: 'event';
+      id: string;
+      entityId: string;
+      title: string;
+      time: string;
+      duration: number;
+      isDone: boolean;
+      raw: DayEvent;
+    }
+  | {
+      kind: 'routine';
+      id: string;
+      entityId: string;
+      title: string;
+      time: string;
+      duration: number;
+      isDone: boolean;
+      raw: Routine;
+    };
 
 export const MasterView: React.FC<MasterViewProps> = ({
   onOpenAddTask,
@@ -82,6 +103,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
     promoteTaskToFocus,
     completeRoutine,
     toggleDayEventComplete,
+    pushEventToFocus,
+    pushRoutineToFocus,
     addNote
   } = usePlanner();
 
@@ -188,9 +211,9 @@ export const MasterView: React.FC<MasterViewProps> = ({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Merge queued tasks + today's uncompleted routines chronologically for Next preview
+  // Task Queue preview: ONLY real tasks (including any Event or Routine explicitly pushed to Focus!)
   const queuePreviewList = useMemo<QueuePreviewItem[]>(() => {
-    const queuedTasks = [upNextTask, ...nextInQueue]
+    return [upNextTask, ...nextInQueue]
       .filter((t): t is Task => Boolean(t && t.id !== mainTask?.id && !shadowFocusTasks.some(s => s.id === t.id)))
       .map(t => ({
         kind: 'task' as const,
@@ -199,24 +222,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
         timeMinutes: parseTimeToMinutes(t.sdt || '23:59'),
         task: t
       }));
-
-    const todayRoutines = routines
-      .filter(
-        r =>
-          !r.isPastSnapshot &&
-          isRoutineScheduledOnDate(r, todayStr, todayDayType) &&
-          !isRoutineCompletedOnDate(r, todayStr)
-      )
-      .map(r => ({
-        kind: 'routine' as const,
-        id: `rout-${r.id}`,
-        title: r.name,
-        timeMinutes: parseTimeToMinutes(r.time || '07:00'),
-        routine: r
-      }));
-
-    return [...queuedTasks, ...todayRoutines].sort((a, b) => a.timeMinutes - b.timeMinutes);
-  }, [upNextTask, nextInQueue, mainTask?.id, shadowFocusTasks, routines, todayStr, todayDayType]);
+  }, [upNextTask, nextInQueue, mainTask?.id, shadowFocusTasks]);
 
   const prevCompletedList = useMemo<Task[]>(() => {
     const list = completedTasks
@@ -245,28 +251,59 @@ export const MasterView: React.FC<MasterViewProps> = ({
     setPrevQueuePreviewIdx(0);
   }, [mainTask?.id]);
 
-  // 3. Today's Events split by End < Now, Start <= Now <= End, Start > Now
+  // 3. Today's Events + Routines combined, split by End < Now, Start <= Now <= End, Start > Now
+  // Properly preserves 0-minute events and routines!
   const { pastEvents, dueEvents, nextEvents } = useMemo(() => {
-    const todayEvts = dayEvents.filter(
-      e => !e.isPastSnapshot && isEventForDate(e, todayStr, todayDayType)
-    );
-    const past: DayEvent[] = [];
-    const due: DayEvent[] = [];
-    const next: DayEvent[] = [];
+    const todayEntries: ScheduleModalEntry[] = [
+      ...dayEvents
+        .filter(e => !e.isPastSnapshot && isEventForDate(e, todayStr, todayDayType))
+        .map(e => ({
+          kind: 'event' as const,
+          id: `evt-${e.id}`,
+          entityId: e.id,
+          title: e.title,
+          time: e.time || '09:00',
+          duration: Math.max(0, Number(e.duration) || 0),
+          isDone: Boolean(e.completedDates?.includes(todayStr)),
+          raw: e
+        })),
+      ...routines
+        .filter(r => !r.isPastSnapshot && isRoutineScheduledOnDate(r, todayStr, todayDayType))
+        .map(r => ({
+          kind: 'routine' as const,
+          id: `rout-${r.id}`,
+          entityId: r.id,
+          title: r.name,
+          time: r.time || '07:00',
+          duration: Math.max(0, Number(r.defaultDuration) || 0),
+          isDone: isRoutineCompletedOnDate(r, todayStr),
+          raw: r
+        }))
+    ];
 
-    for (const ev of todayEvts) {
-      const startMin = parseTimeToMinutes(ev.time || '09:00');
+    const past: ScheduleModalEntry[] = [];
+    const due: ScheduleModalEntry[] = [];
+    const next: ScheduleModalEntry[] = [];
+
+    for (const item of todayEntries) {
+      const startMin = parseTimeToMinutes(item.time || '09:00');
       if (startMin >= 9999) {
-        next.push(ev);
+        next.push(item);
         continue;
       }
-      const endMin = startMin + Math.max(1, ev.duration || 30);
-      if (endMin < nowMinutes) past.push(ev);
-      else if (nowMinutes >= startMin && nowMinutes <= endMin) due.push(ev);
-      else next.push(ev);
+      if (item.duration <= 0) {
+        if (startMin < nowMinutes) past.push(item);
+        else if (startMin === nowMinutes) due.push(item);
+        else next.push(item);
+      } else {
+        const endMin = startMin + item.duration;
+        if (endMin < nowMinutes) past.push(item);
+        else if (nowMinutes >= startMin && nowMinutes <= endMin) due.push(item);
+        else next.push(item);
+      }
     }
 
-    const byTime = (a: DayEvent, b: DayEvent) =>
+    const byTime = (a: ScheduleModalEntry, b: ScheduleModalEntry) =>
       parseTimeToMinutes(a.time || '00:00') - parseTimeToMinutes(b.time || '00:00');
 
     return {
@@ -274,7 +311,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
       dueEvents: due.sort(byTime),
       nextEvents: next.sort(byTime)
     };
-  }, [dayEvents, todayStr, todayDayType, nowMinutes]);
+  }, [dayEvents, routines, todayStr, todayDayType, nowMinutes]);
 
   // 4. Task Inventory Summary (Goals Count + Tasks Count + Total Hours) & Grouped List
   const inventoryTotalMinutes = useMemo(
@@ -724,24 +761,15 @@ export const MasterView: React.FC<MasterViewProps> = ({
                 disabled={!displayedNextItem}
                 onClick={() => {
                   if (!displayedNextItem) return;
-                  if (displayedNextItem.kind === 'task') {
-                    promoteTaskToFocus(displayedNextItem.task.id);
-                  } else {
-                    completeRoutine(displayedNextItem.routine.id, todayStr);
-                  }
+                  promoteTaskToFocus(displayedNextItem.task.id);
                 }}
                 title={
                   displayedNextItem
-                    ? displayedNextItem.kind === 'task'
-                      ? `Bring "${displayedNextItem.title}" into focus`
-                      : `Complete routine "${displayedNextItem.title}"`
+                    ? `Bring "${displayedNextItem.title}" into focus`
                     : 'Queue is empty'
                 }
                 className="inline-flex items-center space-x-1 px-2 py-1 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-40 min-w-0 transition-colors"
               >
-                {displayedNextItem?.kind === 'routine' && (
-                  <Repeat className="w-3 h-3 text-purple-500 shrink-0" />
-                )}
                 <span className="font-semibold truncate">
                   {displayedNextItem ? displayedNextItem.title : 'None'}
                 </span>
@@ -875,7 +903,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
         </section>
       </main>
 
-      {/* Events List Modal (with Complete tick checkbox) */}
+      {/* Events & Routines List Modal (with Complete tick + Push to Focus when duration > 0) */}
       {eventsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
           <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden">
@@ -890,21 +918,29 @@ export const MasterView: React.FC<MasterViewProps> = ({
             </div>
             <div className="p-4 space-y-2 max-h-80 overflow-y-auto text-xs">
               {modalEvents.length === 0 ? (
-                <p className="text-slate-400 italic">No events in this group.</p>
+                <p className="text-slate-400 italic">No events or routines in this group.</p>
               ) : (
-                modalEvents.map(ev => {
-                  const isDone = Boolean(ev.completedDates?.includes(todayStr));
+                modalEvents.map(item => {
+                  const isDone = item.isDone;
                   return (
                     <div
-                      key={ev.id}
-                      onClick={() => toggleDayEventComplete(ev.id, todayStr)}
-                      className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      key={item.id}
+                      className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
                         isDone
                           ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 hover:border-emerald-400'
+                          : item.kind === 'routine'
+                          ? 'border-purple-200 dark:border-purple-800 bg-purple-50/40 dark:bg-purple-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.kind === 'event') toggleDayEventComplete(item.entityId, todayStr);
+                          else if (!isDone) completeRoutine(item.entityId, todayStr);
+                        }}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      >
                         <span
                           className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                             isDone
@@ -915,16 +951,43 @@ export const MasterView: React.FC<MasterViewProps> = ({
                           {isDone && <Check className="w-3 h-3" />}
                         </span>
                         <span
+                          className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                            item.kind === 'routine'
+                              ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/60 dark:text-purple-300'
+                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {item.kind === 'routine' ? 'Routine' : 'Event'}
+                        </span>
+                        <span
                           className={`font-semibold truncate ${
                             isDone ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-100'
                           }`}
                         >
-                          {ev.title}
+                          {item.title}
                         </span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-slate-500 text-[10px]">
+                          {formatTime12Hour(item.time)} ({item.duration}m)
+                        </span>
+                        {item.duration > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'event') pushEventToFocus(item.raw, todayStr);
+                              else pushRoutineToFocus(item.raw, todayStr);
+                              setEventsModal(null);
+                            }}
+                            title={`Push "${item.title}" to active focus`}
+                            className="inline-flex items-center space-x-0.5 px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+                          >
+                            <Play className="w-2.5 h-2.5" />
+                            <span>Focus</span>
+                          </button>
+                        )}
                       </div>
-                      <span className="font-mono text-slate-500 shrink-0">
-                        {formatTime12Hour(ev.time)} ({ev.duration}m)
-                      </span>
                     </div>
                   );
                 })

@@ -83,6 +83,9 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
     updateTask,
     completeTask,
     completeRoutine,
+    toggleDayEventComplete,
+    pushEventToFocus,
+    pushRoutineToFocus,
     moveTaskUp,
     moveTaskDown,
     sortQueueByTime,
@@ -267,8 +270,10 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
       title: e.title.replace(/^\d\d:\d\d\s*/, ''),
       rawTime: e.time,
       timeMinutes: parseTimeToMinutes(e.time),
-      duration: e.duration,
-      repeat: e.repeat
+      duration: Math.max(0, Number(e.duration) || 0),
+      repeat: e.repeat,
+      isDone: Boolean(e.completedDates?.includes(liveTodayStr)),
+      rawEvent: e
     })),
     ...todayRoutines.map(r => ({
       id: 'rout-' + r.id,
@@ -277,8 +282,10 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
       title: r.name,
       rawTime: r.time || '07:00',
       timeMinutes: parseTimeToMinutes(r.time || '07:00'),
-      duration: r.defaultDuration,
-      repeat: r.frequency
+      duration: Math.max(0, Number(r.defaultDuration) || 0),
+      repeat: r.frequency,
+      isDone: Boolean(r.completedDates?.includes(liveTodayStr)),
+      rawRoutine: r
     }))
   ].sort((a, b) => a.timeMinutes - b.timeMinutes);
 
@@ -1000,12 +1007,39 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center space-x-1.5 shrink-0">
+                      <div className="flex items-center space-x-1 shrink-0">
                         <span className="text-[10px] font-mono text-slate-400">
                           ({item.duration}m)
                         </span>
-                        {item.kind === 'routine' && (
+                        {item.duration > 0 && (
                           <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'event') pushEventToFocus(item.rawEvent, liveTodayStr);
+                              else pushRoutineToFocus(item.rawRoutine, liveTodayStr);
+                            }}
+                            title={`Push "${item.title}" to active focus`}
+                            className="p-1 rounded bg-blue-100 hover:bg-blue-600 text-blue-700 hover:text-white dark:bg-blue-900/50 dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white transition-colors"
+                          >
+                            <Play className="w-3 h-3" />
+                          </button>
+                        )}
+                        {item.kind === 'event' ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleDayEventComplete(item.entityId, liveTodayStr)}
+                            title={item.isDone ? 'Uncheck event' : 'Mark event done for today'}
+                            className={`p-1 rounded transition-colors ${
+                              item.isDone
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-emerald-100 hover:bg-emerald-600 text-emerald-700 hover:text-white dark:bg-emerald-900/50 dark:text-emerald-300'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
                             onClick={() => completeRoutine(item.entityId, liveTodayStr)}
                             title="Mark routine done for today"
                             className="p-1 rounded bg-purple-100 hover:bg-emerald-600 text-purple-700 hover:text-white dark:bg-purple-900/50 dark:text-purple-300 dark:hover:bg-emerald-600 dark:hover:text-white transition-colors"
@@ -1162,105 +1196,7 @@ export const DailyExecutionDashboard: React.FC<DailyExecutionDashboardProps> = (
               </div>
             )}
 
-            {/* Today's Uncompleted Routines chronologically inside Execution Queue */}
-            {[...todayRoutines]
-              .sort((a, b) => parseTimeToMinutes(a.time || '07:00') - parseTimeToMinutes(b.time || '07:00'))
-              .map(rout => {
-                const startMin = parseTimeToMinutes(rout.time || '07:00');
-                const endMin = startMin + Math.max(1, rout.defaultDuration || 15);
-                const activeNow = startMin < 9999 && nowMinutes >= startMin && nowMinutes <= endMin;
-                return (
-                  <div
-                    key={'exec-rout-' + rout.id}
-                    className={`p-2.5 rounded-lg border transition-colors ${
-                      activeNow
-                        ? 'border-amber-500 ring-2 ring-amber-400/70 bg-amber-50 dark:bg-amber-950/40'
-                        : 'border-purple-300 dark:border-purple-800 bg-purple-50/50 dark:bg-purple-950/20'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-300 font-sans">
-                            🔁 Routine
-                          </span>
-                          {activeNow && (
-                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white font-sans">
-                              ● NOW
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-sans font-semibold text-slate-800 dark:text-slate-100 block mt-1 break-words">
-                          {rout.name}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
-                          <span className="font-semibold text-purple-700 dark:text-purple-400 font-mono">
-                            {formatTime12Hour(rout.time || '07:00')}
-                          </span>
-                          <span>&bull; {rout.defaultDuration}m</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => completeRoutine(rout.id, liveTodayStr)}
-                        title="Complete routine for today"
-                        className="p-1.5 rounded bg-purple-100 hover:bg-emerald-600 text-purple-700 hover:text-white dark:bg-purple-900/50 dark:text-purple-300 dark:hover:bg-emerald-600 dark:hover:text-white transition-colors shrink-0"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-            {/* Today's Day Events inside Execution Queue */}
-            {todayEvents.map(evt => {
-              const activeNow = isEventInActiveWindow(evt);
-              return (
-              <div
-                key={'exec-evt-' + evt.id}
-                className={`p-2.5 rounded-lg border transition-colors ${
-                  activeNow
-                    ? 'border-amber-500 ring-2 ring-amber-400/70 bg-amber-50 dark:bg-amber-950/40'
-                    : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/25'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 font-sans">
-                        📅 Event
-                      </span>
-                      {activeNow && (
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white font-sans">
-                          ● NOW
-                        </span>
-                      )}
-                      {evt.isShadow && (
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/50 dark:text-violet-300 font-sans">
-                          Shadow
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-sans font-semibold text-slate-800 dark:text-slate-100 block mt-1 break-words">
-                      {evt.title}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500 mt-1 font-sans">
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 font-mono">
-                        {formatTime12Hour(evt.time)}
-                      </span>
-                      <span>&bull; {evt.duration}m</span>
-                      {evt.repeat && evt.repeat !== 'none' && (
-                        <span className="capitalize">&bull; 🔁 {evt.repeat}</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              );
-            })}
-
-            {/* Remaining Queue Items (#3+) */}
+            {/* Remaining Queue Items (#3+) — un-pushed Events & Routines stay in the Events panel */}
             {nextInQueue.map((task, idx) => {
               const activeNow = isTaskInActiveWindow(task);
               return (

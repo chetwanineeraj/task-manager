@@ -200,6 +200,10 @@ struct TaskManagerWebView: UIViewRepresentable {
                 }
             case "cancelAllNotifications":
                 NotificationManager.shared.cancelAll()
+            case "playAlarmSound":
+                NotificationManager.shared.playAlarmSound()
+            case "stopAlarmSound":
+                NotificationManager.shared.stopAlarmSound()
             default:
                 break
             }

@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePlanner } from '../context/PlannerContext';
 import { Task } from '../types';
 import {
   formatTime12Hour,
   getTodayDateStr,
   isEventForDate,
+  isRoutineCompletedOnDate,
+  isRoutineScheduledOnDate,
   parseTimeToMinutes,
   resolveDayType
 } from '../utils/dateUtils';
@@ -12,7 +14,9 @@ import {
   cancelNativeNotification,
   cancelNativeNotificationsByPrefix,
   isNativeIOSApp,
-  replaceNativeNotificationsByPrefix
+  playNativeAlarmSound,
+  replaceNativeNotificationsByPrefix,
+  stopNativeAlarmSound
 } from '../utils/iosBridge';
 
 interface NativeIOSBridgeProps {
@@ -20,10 +24,13 @@ interface NativeIOSBridgeProps {
 }
 
 /**
- * Always-mounted headless component that keeps native iOS notifications
- * (5-min wrap-up breadcrumb warning, 26s repeating `alarm.caf` task-end alarm,
- * and separate upcoming event notifications) and interactive action handlers
- * active across EVERY tab/view — not just Master View.
+ * Always-mounted component that keeps:
+ * - Native iOS notifications (5-min breadcrumb warning, 20s PCM alarm.caf hard-stop,
+ *   separate upcoming Event & Routine alerts)
+ * - Loud foreground alarm playback (native AVAudioPlayer + unlocked Web Audio fallback)
+ * - Unmissable in-app "Time's Up" banner with Stop Alarm & Complete actions
+ * - Global interactive notification / widget deep-link action handler
+ * active across EVERY tab/view.
  */
 export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptCompleteTask }) => {
   const {
@@ -31,6 +38,7 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
     concurrentFocusTasks,
     tasks,
     goals,
+    routines,
     dayEvents,
     dayClassifications,
     setActiveTab,
@@ -43,6 +51,34 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
   } = usePlanner();
 
   const alarmTimeoutRef = useRef<number | null>(null);
+  const webAudioCtxRef = useRef<AudioContext | null>(null);
+  const [timeUpTask, setTimeUpTask] = useState<Task | null>(null);
+
+  // Unlock Web Audio AudioContext on the first user gesture (required by iOS Safari/WKWebView)
+  useEffect(() => {
+    const unlock = () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!webAudioCtxRef.current) {
+          webAudioCtxRef.current = new AudioCtx();
+        }
+        if (webAudioCtxRef.current.state === 'suspended') {
+          webAudioCtxRef.current.resume().catch(() => {});
+        }
+      } catch {
+        // Ignore audio unlock errors
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const isTaskShadow = (t?: Task | null) => {
     if (!t) return false;
@@ -72,21 +108,47 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
   const todayStr = getTodayDateStr();
   const todayDayType = resolveDayType(todayStr, dayClassifications);
 
-  const nextEvents = useMemo(() => {
+  const upcomingScheduleAlerts = useMemo(() => {
     const now = new Date();
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
-    return dayEvents
+
+    const evItems = dayEvents
       .filter(e => !e.isPastSnapshot && isEventForDate(e, todayStr, todayDayType))
-      .filter(e => {
-        const startMin = parseTimeToMinutes(e.time || '');
-        return startMin < 9999 && startMin > nowMinutes;
-      });
-  }, [dayEvents, todayStr, todayDayType]);
+      .map(e => ({
+        id: `event-start-${e.id}-${todayStr}`,
+        title: e.title,
+        kind: 'Event',
+        time: e.time || '',
+        duration: Math.max(0, Number(e.duration) || 0)
+      }));
+
+    const routItems = routines
+      .filter(
+        r =>
+          !r.isPastSnapshot &&
+          isRoutineScheduledOnDate(r, todayStr, todayDayType) &&
+          !isRoutineCompletedOnDate(r, todayStr)
+      )
+      .map(r => ({
+        id: `event-start-rout-${r.id}-${todayStr}`,
+        title: r.name,
+        kind: 'Routine',
+        time: r.time || '',
+        duration: Math.max(0, Number(r.defaultDuration) || 0)
+      }));
+
+    return [...evItems, ...routItems].filter(item => {
+      const startMin = parseTimeToMinutes(item.time);
+      return startMin < 9999 && startMin > nowMinutes;
+    });
+  }, [dayEvents, routines, todayStr, todayDayType]);
 
   // Global interactive notification / widget deep-link handler (works from any view)
   useEffect(() => {
     if (!isNativeIOSApp()) return;
     window.__handleNativeAction = ({ action, taskId }) => {
+      stopNativeAlarmSound();
+      setTimeUpTask(null);
       const targetId = taskId || mainTask?.id;
       const targetTask = targetId ? tasks.find(t => t.id === targetId && !t.isPastSnapshot) : mainTask;
       if (action === 'toggle_timer' && targetTask) {
@@ -128,28 +190,39 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
   ]);
 
   const playTaskDoneChime = () => {
+    // 1. Native iOS speaker alarm (works regardless of WKWebView autoplay rules)
+    if (isNativeIOSApp()) {
+      playNativeAlarmSound();
+    }
+    // 2. Unlocked Web Audio triple-beep chime (for browsers / fallback)
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      [0, 0.25].forEach(offset => {
+      const ctx = webAudioCtxRef.current || new AudioCtx();
+      webAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      [0, 0.25, 0.5, 1.1, 1.35, 1.6].forEach((offset, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(offset === 0 ? 880 : 1174.66, ctx.currentTime + offset);
-        gain.gain.setValueAtTime(0.18, ctx.currentTime + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.22);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(idx % 3 === 2 ? 1174.66 : 880, ctx.currentTime + offset);
+        gain.gain.setValueAtTime(0.28, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.2);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(ctx.currentTime + offset);
-        osc.stop(ctx.currentTime + offset + 0.23);
+        osc.stop(ctx.currentTime + offset + 0.21);
       });
     } catch {
-      // Native alarm notification still fires
+      // Native alarm still fires
     }
   };
 
-  // Schedule/cancel 5-min wrap-up warning + 26s alarm.caf hard-stop notification across ALL views
+  // Schedule/cancel 5-min wrap-up warning + 20s alarm.caf hard-stop notification across ALL views
   useEffect(() => {
     if (alarmTimeoutRef.current !== null) {
       window.clearTimeout(alarmTimeoutRef.current);
@@ -157,6 +230,7 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
     }
 
     if (!mainTask || !isTimerRunning || !activeStartIso || !mainTask.estimatedDuration || mainTask.estimatedDuration <= 0) {
+      setTimeUpTask(null);
       if (isNativeIOSApp()) {
         cancelNativeNotificationsByPrefix('task-end-');
       }
@@ -208,8 +282,10 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
       replaceNativeNotificationsByPrefix('task-end-', items);
     }
 
+    const taskSnapshot = mainTask;
     alarmTimeoutRef.current = window.setTimeout(() => {
       playTaskDoneChime();
+      setTimeUpTask(taskSnapshot);
     }, remainingSec * 1000);
 
     return () => {
@@ -227,28 +303,27 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
     activeStartIso
   ]);
 
-  // Schedule a separate native iOS notification for each upcoming event today across ALL views
+  // Schedule separate native iOS notifications for every upcoming Event & Routine today
   const upcomingEventsKey = useMemo(
-    () => nextEvents.map(e => `${e.id}:${e.time || ''}:${e.duration || 30}:${e.title}`).join('|'),
-    [nextEvents]
+    () => upcomingScheduleAlerts.map(e => `${e.id}:${e.time}:${e.duration}:${e.title}`).join('|'),
+    [upcomingScheduleAlerts]
   );
 
   useEffect(() => {
     if (!isNativeIOSApp()) return;
     const now = new Date();
-    const items = nextEvents
+    const items = upcomingScheduleAlerts
       .map(ev => {
-        const startMin = parseTimeToMinutes(ev.time || '');
+        const startMin = parseTimeToMinutes(ev.time);
         if (startMin >= 9999) return null;
         const fireDate = new Date(now);
         fireDate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);
         if (fireDate.getTime() <= now.getTime() + 1000) return null;
 
-        const dur = Math.max(1, ev.duration || 30);
         return {
-          id: `event-start-${ev.id}-${todayStr}`,
-          title: `📅 Upcoming: ${ev.title}`,
-          body: `Starts at ${formatTime12Hour(ev.time || '09:00')} (${dur}m)`,
+          id: ev.id,
+          title: `${ev.kind === 'Routine' ? '🔁' : '📅'} Upcoming ${ev.kind}: ${ev.title}`,
+          body: `Starts at ${formatTime12Hour(ev.time || '09:00')} (${ev.duration}m)`,
           fireAtIso: fireDate.toISOString(),
           withTaskActions: false,
           urgent: true
@@ -259,5 +334,38 @@ export const NativeIOSBridge: React.FC<NativeIOSBridgeProps> = ({ onPromptComple
     replaceNativeNotificationsByPrefix('event-start-', items);
   }, [upcomingEventsKey, todayStr]);
 
-  return null;
+  if (!timeUpTask) return null;
+
+  return (
+    <div className="fixed top-3 left-3 right-3 z-[100] max-w-md mx-auto bg-rose-600 text-white rounded-xl shadow-2xl border border-rose-400 p-3.5 flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-xs font-extrabold uppercase tracking-wide">⏰ Time&apos;s Up!</div>
+        <div className="text-sm font-bold truncate">{timeUpTask.title}</div>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            stopNativeAlarmSound();
+            setTimeUpTask(null);
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold"
+        >
+          Stop
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            stopNativeAlarmSound();
+            const t = timeUpTask;
+            setTimeUpTask(null);
+            onPromptCompleteTask(t);
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold"
+        >
+          ✓ Done
+        </button>
+      </div>
+    </div>
+  );
 };
