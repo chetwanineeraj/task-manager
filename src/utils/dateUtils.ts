@@ -329,7 +329,7 @@ export function isTaskScheduledOnDate(
   dateStr: string,
   dayTypeOrMap?: DayType | Record<string, DayType>
 ): boolean {
-  if (task.isEmptyTimeTask) return false;
+  if (task.isEmptyTimeTask || task.id === 'task-empty-time') return false;
   if (task.status === 'inventory' || task.status === 'archived') return false;
   if (!isDateInEffectiveRange(dateStr, task.effectiveFrom, task.effectiveUntil)) return false;
 

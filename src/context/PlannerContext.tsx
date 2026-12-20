@@ -194,47 +194,9 @@ const PlannerContext = createContext<PlannerContextType | undefined>(undefined);
 const LOCAL_STORAGE_KEY = 'goal_driven_planner_state_v1';
 const EMPTY_TIME_TASK_ID = 'task-empty-time';
 
-function createEmptyTimeTask(): Task {
-  return {
-    id: EMPTY_TIME_TASK_ID,
-    itemType: 'regular',
-    title: 'Empty Time (Idle / Unallocated)',
-    description: 'Always-available fallback queue slot when no scheduled task is active.',
-    estimatedDuration: 0,
-    taskQuantity: 1,
-    repeat: 'none',
-    reminder: { enabled: false, frequency: 'once', date: '', time: '', durationMinutes: 0 },
-    pushToCalendar: false,
-    isEmptyTimeTask: true,
-    dayTypeTag: 'both',
-    status: 'pending',
-    loggedTimeMinutes: 0,
-    order: 999999
-  };
-}
-
-function ensureEmptyTimeTask(list: Task[]): Task[] {
-  const existing = list.find(t => !t.isPastSnapshot && (t.isEmptyTimeTask || t.id === EMPTY_TIME_TASK_ID));
-  if (!existing) {
-    return [...list, createEmptyTimeTask()];
-  }
-  if (
-    !existing.isEmptyTimeTask ||
-    (existing.status !== 'pending' && existing.status !== 'in_progress') ||
-    existing.order < 999999
-  ) {
-    return list.map(t =>
-      t.id === existing.id
-        ? {
-            ...t,
-            isEmptyTimeTask: true,
-            status: t.status === 'in_progress' ? ('in_progress' as TaskStatus) : ('pending' as TaskStatus),
-            order: 999999
-          }
-        : t
-    );
-  }
-  return list;
+// Purge any legacy "Empty Time" fallback tasks from loaded/synced state
+function stripEmptyTimeTasks(list: Task[]): Task[] {
+  return list.filter(t => !t.isEmptyTimeTask && t.id !== EMPTY_TIME_TASK_ID);
 }
 
 function closeActiveLeg(task: Task, now: Date): Task {
@@ -266,7 +228,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [tasks, setTasks] = useState<Task[]>(() => {
     const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_tasks`);
-    if (!saved) return ensureEmptyTimeTask(INITIAL_TASKS);
+    if (!saved) return stripEmptyTimeTasks(INITIAL_TASKS);
     try {
       const parsed: Task[] = JSON.parse(saved);
       const fallbackDate = getTodayDateStr();
@@ -297,9 +259,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         return t;
       });
-      return ensureEmptyTimeTask(migrated);
+      return stripEmptyTimeTasks(migrated);
     } catch {
-      return ensureEmptyTimeTask(INITIAL_TASKS);
+      return stripEmptyTimeTasks(INITIAL_TASKS);
     }
   });
 
@@ -529,7 +491,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         if (shouldApply) {
           const nextGoals = remote.goals || [];
-          const nextTasks = ensureEmptyTimeTask(remote.tasks || []);
+          const nextTasks = stripEmptyTimeTasks(remote.tasks || []);
           const nextRoutines = remote.routines || [];
           const nextDayEvents = remote.dayEvents || [];
           const nextClassifications = remote.dayClassifications || {};
@@ -1050,7 +1012,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
         }
       }
-      return ensureEmptyTimeTask(next);
+      return stripEmptyTimeTasks(next);
     });
   };
 
@@ -1301,11 +1263,11 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const reorderTasks = (reorderedTasks: Task[]) => {
-    setTasks(ensureEmptyTimeTask(reorderedTasks));
+    setTasks(stripEmptyTimeTasks(reorderedTasks));
   };
 
   const isTaskEligibleForDate = (t: Task, dateStr: string, dayType: DayType) => {
-    if (t.isEmptyTimeTask) return true;
+    if (t.isEmptyTimeTask) return false;
     return (
       !isTaskCompletedOnDate(t, dateStr) &&
       !isTaskSkippedOnDate(t, dateStr) &&
@@ -2285,7 +2247,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       setGoals(parsed.goals);
-      setTasks(ensureEmptyTimeTask(parsed.tasks));
+      setTasks(stripEmptyTimeTasks(parsed.tasks));
       setRoutines(parsed.routines);
       setDayEvents(parsed.dayEvents);
       setDayClassifications(parsed.dayClassifications);
@@ -2306,7 +2268,7 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const resetToSampleData = () => {
     localStorage.clear();
     setGoals(INITIAL_GOALS);
-    setTasks(ensureEmptyTimeTask(INITIAL_TASKS));
+    setTasks(stripEmptyTimeTasks(INITIAL_TASKS));
     setRoutines(INITIAL_ROUTINES);
     setDayEvents(INITIAL_DAY_EVENTS);
     setDayClassifications(INITIAL_DAY_CLASSIFICATIONS);
@@ -2370,11 +2332,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     .sort(compareQueueTasks);
 
   const realActive = activeFocusCandidates.filter(t => !t.isEmptyTimeTask);
-  const activeEmpty = activeFocusCandidates.find(t => t.isEmptyTimeTask) || null;
   const realPending = pendingCandidates.filter(t => !t.isEmptyTimeTask);
-  const emptyFallback = pendingCandidates.find(t => t.isEmptyTimeTask) || null;
 
-  const currentTask = realActive[0] || activeEmpty || realPending[0] || emptyFallback;
+  const currentTask = realActive[0] || realPending[0] || null;
 
   const concurrentFocusTasks = activeFocusCandidates.filter(
     t => t.id !== currentTask?.id

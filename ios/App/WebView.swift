@@ -130,8 +130,8 @@ struct TaskManagerWebView: UIViewRepresentable {
 
         context.coordinator.attach(webView: webView)
 
-        if let startURL = URL(string: "app://localhost/index.html") {
-            webView.load(URLRequest(url: startURL))
+        if let startURL = URL(string: "https://chetwanineeraj.github.io/task-manager/") {
+            webView.load(URLRequest(url: startURL, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 30))
         }
         return webView
     }
@@ -338,7 +338,7 @@ struct TaskManagerWebView: UIViewRepresentable {
                 return
             }
 
-            if url.scheme == "app" || url.scheme == "about" || url.scheme == "data" || url.scheme == "blob" {
+            if url.scheme == "app" || url.scheme == "about" || url.scheme == "data" || url.scheme == "blob" || url.host == "chetwanineeraj.github.io" {
                 decisionHandler(.allow)
                 return
             }
@@ -360,7 +360,7 @@ struct TaskManagerWebView: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
             if let url = navigationAction.request.url {
-                if url.scheme == "app" {
+                if url.scheme == "app" || url.host == "chetwanineeraj.github.io" {
                     webView.load(URLRequest(url: url))
                 } else {
                     UIApplication.shared.open(url, options: [:], completionHandler: nil)
