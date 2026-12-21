@@ -402,7 +402,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
       .slice(0, 3);
   }, [tasks, goals, dayClassifications, nowDate]);
 
-  // Single-line timer-logged stats: Today (vs 24h) and Current Month (vs daysInMonth * 24h)
+  // Single-line timer-logged stats: true wall-clock merged intervals (never > 24h/day!)
   const loggedTimerStats = useMemo(() => {
     const year = nowDate.getFullYear();
     const monthZero = nowDate.getMonth();
@@ -410,8 +410,46 @@ export const MasterView: React.FC<MasterViewProps> = ({
     const daysInMonth = getDaysInMonth(year, monthZero);
     const monthCapacityMin = daysInMonth * 24 * 60;
 
-    let todaySec = 0;
-    let monthSec = 0;
+    const todayStartMs = new Date(year, monthZero, nowDate.getDate(), 0, 0, 0, 0).getTime();
+    const todayEndMs = new Date(year, monthZero, nowDate.getDate(), 23, 59, 59, 999).getTime();
+    const monthStartMs = new Date(year, monthZero, 1, 0, 0, 0, 0).getTime();
+    const monthEndMs = new Date(year, monthZero, daysInMonth, 23, 59, 59, 999).getTime();
+
+    const todayIntervals: Array<[number, number]> = [];
+    const monthIntervals: Array<[number, number]> = [];
+    let fallbackTodaySec = 0;
+    let fallbackMonthSec = 0;
+
+    const pushClipped = (
+      arr: Array<[number, number]>,
+      sMs: number,
+      eMs: number,
+      winStart: number,
+      winEnd: number
+    ) => {
+      const start = Math.max(sMs, winStart);
+      const end = Math.min(eMs, winEnd);
+      if (end > start) arr.push([start, end]);
+    };
+
+    const mergeSumMs = (intervals: Array<[number, number]>): number => {
+      if (intervals.length === 0) return 0;
+      const sorted = intervals.slice().sort((a, b) => a[0] - b[0]);
+      let [curS, curE] = sorted[0];
+      let total = 0;
+      for (let i = 1; i < sorted.length; i++) {
+        const [s, e] = sorted[i];
+        if (s <= curE) {
+          curE = Math.max(curE, e);
+        } else {
+          total += curE - curS;
+          curS = s;
+          curE = e;
+        }
+      }
+      total += curE - curS;
+      return total;
+    };
 
     const toLocalDateKey = (rawIso: string): string => {
       const d = new Date(rawIso);
@@ -423,16 +461,15 @@ export const MasterView: React.FC<MasterViewProps> = ({
       if (t.isPastSnapshot || t.isEmptyTimeTask) continue;
 
       const sessionDates = new Set<string>();
-      let sessionsTotalSec = 0;
       if (Array.isArray(t.timerSessions)) {
         for (const s of t.timerSessions) {
-          const sec = Math.max(0, Number(s.seconds) || 0);
-          if (sec <= 0) continue;
-          const dKey = toLocalDateKey(s.startedAt || s.stoppedAt);
-          sessionDates.add(dKey);
-          sessionsTotalSec += sec;
-          if (dKey === todayStr) todaySec += sec;
-          if (dKey.startsWith(monthPrefix)) monthSec += sec;
+          const sMs = new Date(s.startedAt).getTime();
+          const eMs = s.stoppedAt ? new Date(s.stoppedAt).getTime() : sMs + Math.max(0, Number(s.seconds) || 0) * 1000;
+          if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) continue;
+          sessionDates.add(toLocalDateKey(s.startedAt));
+          sessionDates.add(toLocalDateKey(s.stoppedAt || s.startedAt));
+          pushClipped(todayIntervals, sMs, eMs, todayStartMs, todayEndMs);
+          pushClipped(monthIntervals, sMs, eMs, monthStartMs, monthEndMs);
         }
       }
 
@@ -442,39 +479,32 @@ export const MasterView: React.FC<MasterViewProps> = ({
           if (sessionDates.has(log.date)) continue;
           const logSec = Math.max(0, Number(log.loggedMinutes) || 0) * 60;
           if (logSec <= 0) continue;
-          if (log.date === todayStr) todaySec += logSec;
-          if (log.date.startsWith(monthPrefix)) monthSec += logSec;
+          if (log.date === todayStr) fallbackTodaySec += logSec;
+          if (log.date.startsWith(monthPrefix)) fallbackMonthSec += logSec;
         }
       }
 
-      // Unflushed accumulated seconds (if any) on active/paused tasks
-      const extraAcc = Math.max(0, (Number(t.accumulatedActiveSeconds) || 0) - sessionsTotalSec);
-      if (extraAcc > 0 && t.status !== 'completed') {
-        const refDate = (t.lastUpdated || t.pushedToActiveAt || '').slice(0, 10) || todayStr;
-        if (refDate === todayStr) todaySec += extraAcc;
-        if (refDate.startsWith(monthPrefix)) monthSec += extraAcc;
-      }
-
-      // Live running timer delta
-      const runIso = t.timerStartedAt || t.activeLegStartedAt;
-      if (runIso) {
-        const startMs = new Date(runIso).getTime();
-        if (!Number.isNaN(startMs)) {
-          const liveDelta = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-          todaySec += liveDelta;
-          monthSec += liveDelta;
+      // Count live running delta ONLY when the task is genuinely `in_progress` (ignores orphaned timers on pending/completed tasks)
+      if (t.status === 'in_progress') {
+        const runIso = t.timerStartedAt || t.activeLegStartedAt;
+        if (runIso) {
+          const startMs = new Date(runIso).getTime();
+          if (!Number.isNaN(startMs) && nowMs > startMs) {
+            pushClipped(todayIntervals, startMs, nowMs, todayStartMs, todayEndMs);
+            pushClipped(monthIntervals, startMs, nowMs, monthStartMs, monthEndMs);
+          }
         }
       }
     }
 
-    const todayMin = todaySec / 60;
-    const monthMin = monthSec / 60;
+    const todayMin = Math.min(24 * 60, Math.floor((mergeSumMs(todayIntervals) / 1000 + fallbackTodaySec) / 60));
+    const monthMin = Math.min(monthCapacityMin, Math.floor((mergeSumMs(monthIntervals) / 1000 + fallbackMonthSec) / 60));
     const todayPct = Math.round((todayMin / (24 * 60)) * 1000) / 10;
     const monthPct = monthCapacityMin > 0 ? Math.round((monthMin / monthCapacityMin) * 1000) / 10 : 0;
 
     return {
-      todayMin: Math.floor(todayMin),
-      monthMin: Math.floor(monthMin),
+      todayMin,
+      monthMin,
       todayPct,
       monthPct
     };
