@@ -219,6 +219,7 @@ public enum GistClient {
         var nextCount = 0
 
         for ev in events where (ev["isPastSnapshot"] as? Bool) != true {
+            if (ev["completedDates"] as? [String])?.contains(today) == true { continue }
             guard isDateMatch(
                 dateStr: today,
                 dayType: todayType,
@@ -242,6 +243,7 @@ public enum GistClient {
         }
 
         for r in routines where (r["isPastSnapshot"] as? Bool) != true {
+            if (r["completedDates"] as? [String])?.contains(today) == true { continue }
             guard isDateMatch(
                 dateStr: today,
                 dayType: todayType,

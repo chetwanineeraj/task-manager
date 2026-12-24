@@ -88,6 +88,7 @@ export interface Task extends EffectiveRange {
   edt?: string; // End Date Time: YYYY-MM-DD HH:mm (optional)
   taskQuantity: number;
   repeat?: TaskRecurrence;
+  rolloverFrequency?: 'daily' | 'weekly' | 'monthly';
   reminder: ReminderConfig;
   pushToCalendar: boolean;
   isShadow?: boolean;

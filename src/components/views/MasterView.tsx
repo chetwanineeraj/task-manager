@@ -106,6 +106,7 @@ export const MasterView: React.FC<MasterViewProps> = ({
     toggleDayEventComplete,
     pushEventToFocus,
     pushRoutineToFocus,
+    addTask,
     addNote
   } = usePlanner();
 
@@ -113,7 +114,11 @@ export const MasterView: React.FC<MasterViewProps> = ({
   const [noteText, setNoteText] = useState('');
   const [noteSaved, setNoteSaved] = useState(false);
   const [pickerToast, setPickerToast] = useState<string | null>(null);
+  const [showQuickTaskModal, setShowQuickTaskModal] = useState(false);
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickTaskRollover, setQuickTaskRollover] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickTaskInputRef = useRef<HTMLInputElement | null>(null);
   const [eventsModal, setEventsModal] = useState<EventsModalMode>(null);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [inventoryGoalFilter, setInventoryGoalFilter] = useState<string>('all');
@@ -287,6 +292,8 @@ export const MasterView: React.FC<MasterViewProps> = ({
     const next: ScheduleModalEntry[] = [];
 
     for (const item of todayEntries) {
+      // Completed / ticked events & routines should NOT appear in Ended, Due, or Next
+      if (item.isDone) continue;
       const startMin = parseTimeToMinutes(item.time || '09:00');
       if (startMin >= 9999) {
         next.push(item);
@@ -669,6 +676,36 @@ export const MasterView: React.FC<MasterViewProps> = ({
     window.setTimeout(() => setPickerToast(null), 3800);
   };
 
+  const handleQuickAddTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = quickTaskTitle.trim();
+    if (!title) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const sdt = `${todayStr} ${hh}:${mm}`;
+    addTask({
+      itemType: 'regular',
+      title,
+      description: `Quick task (rollover: ${quickTaskRollover} until complete)`,
+      goalId: undefined,
+      estimatedDuration: 0,
+      sdt,
+      taskQuantity: 1,
+      repeat: 'none',
+      rolloverFrequency: quickTaskRollover,
+      reminder: { enabled: false, frequency: 'once', date: todayStr, time: `${hh}:${mm}`, durationMinutes: 0 },
+      pushToCalendar: false,
+      dayTypeTag: 'both',
+      status: 'pending'
+    });
+    setQuickTaskTitle('');
+    setQuickTaskRollover('daily');
+    setShowQuickTaskModal(false);
+    setPickerToast(`Added "${title}" to queue (${quickTaskRollover} rollover until complete)`);
+    window.setTimeout(() => setPickerToast(null), 2800);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans">
       {/* 7. Minimal Top Menu: Home Icon (Normal View) on left + 4 quick-add buttons + Decision-Zero picker on right */}
@@ -719,16 +756,33 @@ export const MasterView: React.FC<MasterViewProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDecisionZeroPick}
-            title="Decision-Zero: pick the best next task right now"
-            aria-label="Decision-Zero Next Task Picker"
-            className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 shadow-sm transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Pick</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickTaskTitle('');
+                setQuickTaskRollover('daily');
+                setShowQuickTaskModal(true);
+                window.setTimeout(() => quickTaskInputRef.current?.focus(), 60);
+              }}
+              title="Quick add task to queue (Title + Rollover, Goal: Other)"
+              aria-label="Quick add task"
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-sky-600 dark:hover:bg-sky-500 text-white shrink-0 shadow-sm transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDecisionZeroPick}
+              title="Decision-Zero: pick the best next task right now"
+              aria-label="Decision-Zero Next Task Picker"
+              className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0 shadow-sm transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Pick</span>
+            </button>
+          </div>
         </div>
         {pickerToast && (
           <div className="max-w-5xl mx-auto mt-2 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-[11px] font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
@@ -1027,6 +1081,83 @@ export const MasterView: React.FC<MasterViewProps> = ({
           Month: <strong className="text-slate-700 dark:text-slate-200">{formatMinutesDuration(loggedTimerStats.monthMin)}</strong> ({loggedTimerStats.monthPct}%)
         </p>
       </main>
+
+      {/* Minimal Quick Add Task Modal (Title + Rollover frequency, Goal = Other, no repeat) */}
+      {showQuickTaskModal && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 pt-20 sm:pt-4 bg-slate-900/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleQuickAddTask}
+            className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">Quick Add Task</span>
+              <button
+                type="button"
+                onClick={() => setShowQuickTaskModal(false)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Title
+                </label>
+                <input
+                  ref={quickTaskInputRef}
+                  type="text"
+                  required
+                  value={quickTaskTitle}
+                  onChange={e => setQuickTaskTitle(e.target.value)}
+                  placeholder="What needs to be done?"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Rollover (until complete)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['daily', 'weekly', 'monthly'] as const).map(freq => (
+                    <button
+                      key={freq}
+                      type="button"
+                      onClick={() => setQuickTaskRollover(freq)}
+                      className={`py-2 rounded-lg font-semibold capitalize border transition-colors ${
+                        quickTaskRollover === freq
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                      }`}
+                    >
+                      {freq}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1.5">
+                  Goal: <strong>Other</strong> &bull; No repeat &bull; Added to current queue
+                </p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQuickTaskModal(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!quickTaskTitle.trim()}
+                  className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold"
+                >
+                  Add Task
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Events & Routines List Modal (with Complete tick + Push to Focus when duration > 0) */}
       {eventsModal && (

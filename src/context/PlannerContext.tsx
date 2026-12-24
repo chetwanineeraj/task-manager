@@ -2124,9 +2124,9 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return task;
         }
 
-        // Rule 2: Regular / Routine Task with duration === 0: Rolls over? NO.
-        // Treated as zero-duration checkpoint/milestone; closes at day's end without rolling forward.
-        if (task.estimatedDuration === 0) {
+        // Rule 2: Regular / Routine Task with duration === 0: Rolls over? ONLY if explicit rolloverFrequency is set.
+        // Otherwise treated as zero-duration checkpoint/milestone; closes at day's end without rolling forward.
+        if (task.estimatedDuration === 0 && !task.rolloverFrequency) {
           closedMilestones.push({ id: task.id, title: task.title });
           return {
             ...task,
@@ -2135,17 +2135,32 @@ export const PlannerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }
 
-        // Rule 3: Regular / Routine Task with duration > 0: Rolls over? YES.
-        // Automatically rolls forward to next calendar date matching its For day-type tag (Workday, Holiday, or Both).
-        // Updates SDT / EDT and syncs via two-way calendar sync if enabled.
+        // Rule 3: Regular / Routine Task with duration > 0 (or explicit rolloverFrequency until complete):
+        // Rolls forward by rolloverFrequency ('daily' | 'weekly' | 'monthly') — default daily matching day-type tag.
         const taskSdt = task.sdt || `${currentDate} 09:00`;
         const taskEdt = task.edt || `${currentDate} 10:00`;
         const currentTaskDate = taskSdt.split(' ')[0] || taskSdt.split('T')[0] || formatDate(new Date());
-        const nextEligibleDate = findNextMatchingDate(
-          currentTaskDate,
-          task.dayTypeTag,
-          dayClassifications
-        );
+        let nextEligibleDate: string;
+        if (task.rolloverFrequency === 'weekly' || task.rolloverFrequency === 'monthly') {
+          const [yy, mm, dd] = currentTaskDate.split('-').map(Number);
+          const dt = new Date(yy, (mm || 1) - 1, dd || 1);
+          if (task.rolloverFrequency === 'weekly') {
+            dt.setDate(dt.getDate() + 7);
+          } else {
+            const targetMonth = dt.getMonth() + 1;
+            const targetYear = dt.getFullYear() + Math.floor(targetMonth / 12);
+            const normMonth = targetMonth % 12;
+            const maxDay = new Date(targetYear, normMonth + 1, 0).getDate();
+            dt.setFullYear(targetYear, normMonth, Math.min(dd || 1, maxDay));
+          }
+          nextEligibleDate = formatDate(dt);
+        } else {
+          nextEligibleDate = findNextMatchingDate(
+            currentTaskDate,
+            task.dayTypeTag,
+            dayClassifications
+          );
+        }
 
         const timePartStart = taskSdt.includes(' ')
           ? taskSdt.split(' ')[1]
